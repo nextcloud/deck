@@ -9,6 +9,7 @@ namespace OCA\Deck\Provider;
 
 use OC\Security\SecureRandom;
 use OCA\Deck\Db\Card;
+use OCA\Deck\Db\Acl;
 use OCA\Deck\Db\CardMapper;
 use OCA\Deck\NoPermissionException;
 use OCA\Deck\Service\CardService;
@@ -22,6 +23,8 @@ use PHPUnit\Framework\TestCase;
 
 class TextContextProviderTest extends TestCase {
 	private CardService&MockObject $cardService;
+	private CardMapper&MockObject $cardMapper;
+	private PermissionService&MockObject $permissionService;
 	private TextContextProvider $provider;
 
 	protected function setUp(): void {
@@ -30,11 +33,13 @@ class TextContextProviderTest extends TestCase {
 			$this->markTestSkipped('Text app not available');
 		}
 		$this->cardService = $this->createMock(CardService::class);
+		$this->cardMapper = $this->createMock(CardMapper::class);
+		$this->permissionService = $this->createMock(PermissionService::class);
 		$this->provider = new TextContextProvider(
 			$this->createMock(SecureRandom::class),
 			$this->cardService,
-			$this->createMock(CardMapper::class),
-			$this->createMock(PermissionService::class),
+			$this->cardMapper,
+			$this->permissionService,
 			'admin',
 			5,
 		);
@@ -75,4 +80,24 @@ class TextContextProviderTest extends TestCase {
 		$this->expectException(NotPermittedException::class);
 		$this->provider->buildDocument();
 	}
+
+	public function testReadOnlyIsFalseWhenEditingIsPermitted(): void {
+		$this->permissionService->expects($this->once())
+			->method('checkPermission')
+			->with($this->cardMapper, 5, Acl::PERMISSION_EDIT, 'admin')
+			->willReturn(true);
+
+		$this->assertFalse($this->provider->isReadOnly());
+	}
+
+	public function testReadOnlySessionWhenEditingIsDenied(): void {
+		$this->permissionService->expects($this->exactly(2))
+			->method('checkPermission')
+			->with($this->cardMapper, 5, Acl::PERMISSION_EDIT, 'admin')
+			->willThrowException(new NoPermissionException('denied'));
+
+		$this->assertTrue($this->provider->isReadOnly());
+		$this->assertTrue($this->provider->prepareSession()->readOnly);
+	}
+
 }
