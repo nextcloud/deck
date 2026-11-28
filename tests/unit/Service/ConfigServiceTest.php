@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\Deck\Service;
 
+use OCA\Deck\Exceptions\FederationDisabledException;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\IConfig;
 use OCP\IGroupManager;
@@ -16,6 +17,7 @@ use PHPUnit\Framework\MockObject\MockObject;
 use Test\TestCase;
 
 class ConfigServiceTest extends TestCase {
+	private IConfig&MockObject $config;
 	private IGroupManager&MockObject $groupManager;
 	private IEventDispatcher&MockObject $eventDispatcher;
 	private ConfigService $service;
@@ -23,10 +25,11 @@ class ConfigServiceTest extends TestCase {
 	public function setUp(): void {
 		parent::setUp();
 
+		$this->config = $this->createMock(IConfig::class);
 		$this->groupManager = $this->createMock(IGroupManager::class);
 		$this->eventDispatcher = $this->createMock(IEventDispatcher::class);
 		$this->service = new ConfigService(
-			$this->createMock(IConfig::class),
+			$this->config,
 			$this->groupManager,
 			$this->eventDispatcher,
 		);
@@ -56,5 +59,27 @@ class ConfigServiceTest extends TestCase {
 		$this->eventDispatcher->expects($this->never())->method('dispatchTyped');
 
 		$this->service->set('calendar', true);
+	}
+
+	public function testEnsureFederationEnabledUsesSharingDefaults(): void {
+		$this->config->method('getAppValue')->willReturnCallback(
+			fn (string $app, string $key, string $default = '') => $app === 'deck' && $key === 'federationEnabled' ? 'yes' : $default
+		);
+
+		$this->service->ensureFederationEnabled();
+		$this->addToAssertionCount(1);
+	}
+
+	public function testEnsureFederationEnabledRespectsDisabledSharing(): void {
+		$this->config->method('getAppValue')->willReturnCallback(
+			fn (string $app, string $key, string $default = '') => match (true) {
+				$app === 'deck' && $key === 'federationEnabled' => 'yes',
+				$app === 'files_sharing' && $key === 'incoming_server2server_share_enabled' => 'no',
+				default => $default,
+			}
+		);
+
+		$this->expectException(FederationDisabledException::class);
+		$this->service->ensureFederationEnabled();
 	}
 }
