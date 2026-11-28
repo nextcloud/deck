@@ -322,8 +322,6 @@ class CardService {
 		}
 		if ($done !== null) {
 			$card->setDone($done->getValue());
-		} else {
-			$card->setDone(null);
 		}
 
 		// Trigger update events before setting description as it is handled separately
