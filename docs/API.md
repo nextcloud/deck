@@ -678,7 +678,7 @@ The board list endpoint supports setting an `If-Modified-Since` header to limit 
 | Parameter   | Type            | Description                                                                                         |
 |-------------|-----------------|-----------------------------------------------------------------------------------------------------|
 | title       | String          | The title of the card, maximum length is limited to 255 characters                                  |
-| description | String          | The markdown description of the card                                                                |
+| description | String\|null     | The markdown description of the card (optional, omit or send null to keep the current description)  |
 | type        | String          | Type of the card (for later use) use 'plain' for now                                                |
 | owner       | String          | The user that owns the card                                                                         |
 | order       | Integer         | Order for sorting the stacks                                                                        |

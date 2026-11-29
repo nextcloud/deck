@@ -357,7 +357,10 @@ export default {
 					}
 					return match
 				})
-				this.$emit('change', updatedDescription)
+				// Persist right away: other card updates no longer send the description along
+				this.description = updatedDescription
+				this.descriptionLastEdit = Date.now()
+				this.saveDescription()
 			}
 		},
 

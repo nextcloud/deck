@@ -148,7 +148,7 @@ class ExternalBoardService {
 		int $stackId,
 		string $type,
 		string $owner,
-		string $description = '',
+		?string $description = null,
 		int $order = 0,
 		?string $duedate = null,
 		?int $deletedAt = null,
