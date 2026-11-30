@@ -61,8 +61,7 @@
 					:options="candidateCards"
 					:multiple="true"
 					:close-on-select="true"
-					:aria-label-combobox="t('deck', 'Assign a dependent card…')"
-					:placeholder="t('deck', 'Select a dependent card…')"
+					:input-label="t('deck', 'Assign a dependent card…')"
 					label="title"
 					track-by="id"
 					@option:selected="onSelect">
