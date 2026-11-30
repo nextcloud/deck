@@ -61,7 +61,7 @@
 					:options="candidateCards"
 					:multiple="true"
 					:close-on-select="true"
-					:inputLabel="t('deck', 'Assign a dependent card…')"
+					:input-label="t('deck', 'Assign a dependent card…')"
 					label="title"
 					track-by="id"
 					@option:selected="onSelect">

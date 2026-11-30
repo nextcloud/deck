@@ -13,7 +13,7 @@
 			:multiple="true"
 			:disabled="disabled"
 			:options="labelsSorted"
-			:inputLabel="t('deck', 'Assign a tag to this card…')"
+			:input-label="t('deck', 'Assign a tag to this card…')"
 			:taggable="true"
 			:close-on-select="false"
 			label="title"

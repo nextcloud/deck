@@ -14,7 +14,7 @@
 			:multiple="true"
 			:options="formatedAssignables"
 			:user-select="true"
-			:inputLabel="t('deck', 'Assign a user to this card…')"
+			:input-label="t('deck', 'Assign a user to this card…')"
 			label="displayname"
 			track-by="multiselectKey"
 			@option:selected="onSelect"
