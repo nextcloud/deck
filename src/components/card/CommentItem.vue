@@ -176,17 +176,12 @@ export default {
 		richText() {
 			return (comment) => {
 				let message = this.parsedMessage(comment.message)
-				message = message.replace('federated_user/', '')
-				comment.mentions.forEach((mention, index) => {
-					let mentionId = mention.mentionId
-					if (mention.mentionRemote === window.location.origin) {
-						mentionId = mention.mentionId.replace('@' + window.location.origin, '')
-						message = message.replace(mention.mentionId, mentionId)
-					}
-					// Currently only [a-z\-_0-9] are allowed inside of placeholders so we use a hash of the mention id as a unique identifier
-					const hash = md5(mentionId)
-					message = message.split('@' + mentionId + '').join(`{user-${hash}}`)
-					message = message.split('@"' + mentionId + '"').join(`{user-${hash}}`)
+				comment.mentions.forEach((mention) => {
+					const itemKey = this.mentionPlaceholderKey(mention)
+					this.mentionTokensInText(mention).forEach((token) => {
+						message = message.split('@' + token).join(`{${itemKey}}`)
+						message = message.split('@"' + token + '"').join(`{${itemKey}}`)
+					})
 				})
 				return message
 			}
@@ -195,16 +190,13 @@ export default {
 		richArgs() {
 			return (comment) => {
 				const mentions = [...comment.mentions]
-				const result = mentions.reduce((result, item, index) => {
-					let mentionId = item.mentionId
-					if (item.mentionRemote === window.location.origin) {
-						mentionId = item.mentionId.replace('@' + window.location.origin, '')
-					}
-					const itemKey = 'user-' + md5(mentionId)
+				const result = mentions.reduce((result, item) => {
+					const itemKey = this.mentionPlaceholderKey(item)
+					const mentionUserId = item.mentionUserId ?? this.mentionIdentity(item)
 					result[itemKey] = {
 						component: AtMention,
 						props: {
-							user: mentionId,
+							user: mentionUserId,
 							displayName: item.mentionDisplayName,
 						},
 					}
@@ -228,6 +220,37 @@ export default {
 	},
 
 	methods: {
+		mentionIdentity(mention) {
+			const candidate = mention.mentionCloudId ?? mention.mentionId
+			if (candidate?.startsWith('federated_user/')) {
+				return candidate.substring('federated_user/'.length)
+			}
+			return candidate
+		},
+
+		mentionPlaceholderKey(mention) {
+			return `user-${md5(this.mentionIdentity(mention))}`
+		},
+
+		mentionTokensInText(mention) {
+			const tokens = new Set()
+			const addTokenVariants = (value) => {
+				if (!value) {
+					return
+				}
+				tokens.add(value)
+				if (value.startsWith('federated_user/')) {
+					tokens.add(value.substring('federated_user/'.length))
+				} else {
+					tokens.add(`federated_user/${value}`)
+				}
+			}
+
+			addTokenVariants(mention.mentionId)
+			addTokenVariants(mention.mentionCloudId)
+			return [...tokens]
+		},
+
 		replyTo() {
 			this.commentStore.setReplyTo(this.comment)
 		},

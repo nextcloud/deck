@@ -203,7 +203,7 @@ class FilesAppService implements IAttachmentService, ICustomAttachmentService {
 	}
 
 	private function ensureFederatedAttachmentShare(IShare $attachmentShare, Node $file, string $federatedCloudId): string {
-		if ($shareToken = $this->findFederatedAttachmentShareToken($file->getId(), $federatedCloudId)) {
+		if ($shareToken = $this->remoteShareHelper->findFederatedAttachmentShareToken($file->getId(), $federatedCloudId)) {
 			return $shareToken;
 		}
 
@@ -217,6 +217,7 @@ class FilesAppService implements IAttachmentService, ICustomAttachmentService {
 
 		$createdShare = $this->shareManager->createShare($share);
 
+		// Link the new federated share to the original attachment share as its parent, so that it can be cleaned up when the attachment is deleted
 		$qb = $this->connection->getQueryBuilder();
 		$qb->update('share')
 			->set('parent', $qb->createNamedParameter($attachmentShare->getId(), IQueryBuilder::PARAM_INT))
@@ -224,26 +225,6 @@ class FilesAppService implements IAttachmentService, ICustomAttachmentService {
 			->executeStatement();
 
 		return $createdShare->getToken();
-	}
-
-	private function findFederatedAttachmentShareToken(int $fileId, string $federatedCloudId): ?string {
-		$qb = $this->connection->getQueryBuilder();
-		$qb->select('id', 'token')
-			->from('share')
-			->andWhere($qb->expr()->eq('share_type', $qb->createNamedParameter(IShare::TYPE_REMOTE)))
-			->andWhere($qb->expr()->eq('share_with', $qb->createNamedParameter($federatedCloudId)))
-			->andWhere($qb->expr()->eq('file_source', $qb->createNamedParameter($fileId, IQueryBuilder::PARAM_INT)))
-			->setMaxResults(1);
-
-		$cursor = $qb->executeQuery();
-		$data = $cursor->fetch();
-		$cursor->closeCursor();
-
-		if ($data === false) {
-			return null;
-		}
-
-		return $data['token'] ?? null;
 	}
 
 	#[\Override]

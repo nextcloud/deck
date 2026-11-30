@@ -86,8 +86,11 @@ class ScanFederatedAttachment extends QueuedJob {
 		$share->setSharedWith((string)$cardId);
 		$share->setPermissions(Constants::PERMISSION_READ);
 		$federatedId = $this->cloudIdManager->getCloudId($externalShare->getOwner(), $externalShare->getRemote())->getId();
-		$share->setSharedBy($federatedId);
+		$share->setSharedBy($externalShare->getUser());
 		$share->setShareOwner($externalShare->getUser());
-		$this->shareManager->createShare($share);
+		$share = $this->shareManager->createShare($share);
+
+		$share->setSharedBy($federatedId);
+		$this->shareManager->updateShare($share);
 	}
 }
