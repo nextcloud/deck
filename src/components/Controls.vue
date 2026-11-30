@@ -416,6 +416,12 @@ export default {
 			'showArchived',
 		]),
 
+		...mapState(useBoardStore, {
+			// the store already restores this from localStorage per board,
+			// see loadBoardById()/loadStoredFilter() in stores/board.js
+			storeFilter: 'filter',
+		}),
+
 		...mapState(useSettingsStore, {
 			isFullApp: (state) => state.isFullApp,
 			navShown: (state) => state.navShown,
@@ -460,8 +466,14 @@ export default {
 		// The board object is replaced wholesale by the store, so watching the
 		// two properties we actually care about is enough - and avoids
 		// traversing labels, acl and users on every unrelated board mutation.
-		'board.id': function() {
-			this.clearFilter()
+		// Adopt the store's filter instead of resetting it: loadBoardById()
+		// already restored it (from localStorage, or the default) for this
+		// board before currentBoard/board.id changes.
+		'board.id': {
+			immediate: true,
+			handler() {
+				this.filter = { ...this.storeFilter }
+			},
 		},
 
 		pageTitle: {
