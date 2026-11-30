@@ -181,7 +181,15 @@ class CommentService {
 			'actorDisplayName' => $actorDisplayName,
 			'creationDateTime' => $comment->getCreationDateTime()->format(\DateTime::ATOM),
 			'mentions' => array_map(function ($mention) {
-				$remote = $this->cloudIdManager->isValidCloudId($mention['id']) ? $this->cloudIdManager->resolveCloudId($mention['id'])->getRemote() : null;
+				$mentionId = $mention['id'];
+				if (str_starts_with($mentionId, 'federated_user/')) {
+					$mentionId = substr($mentionId, strlen('federated_user/'));
+				}
+
+				$mentionCloudId = $this->cloudIdManager->isValidCloudId($mentionId)
+					? $mentionId
+					: $this->cloudIdManager->getCloudId($mentionId, null)->getId();
+				$remote = $this->cloudIdManager->resolveCloudId($mentionCloudId)->getRemote();
 
 				try {
 					$displayName = $this->commentsManager->resolveDisplayName($mention['type'], $mention['id']);
@@ -190,13 +198,14 @@ class CommentService {
 					// No display name, upon client's discretion what to display.
 					$displayName = $mention['id'] ?? '';
 					if ($remote === $this->urlGenerator->getBaseUrl()) {
-						$uid = $this->cloudIdManager->resolveCloudId($mention['id'])->getUser();
+						$uid = $this->cloudIdManager->resolveCloudId($mentionCloudId)->getUser();
 						$displayName = $this->commentsManager->resolveDisplayName('user', $uid);
 					}
 				}
 
 				return [
 					'mentionId' => $mention['id'],
+					'mentionCloudId' => $mentionCloudId,
 					'mentionRemote' => $remote,
 					'mentionType' => $mention['type'],
 					'mentionDisplayName' => $displayName

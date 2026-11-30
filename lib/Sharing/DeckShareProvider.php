@@ -346,7 +346,7 @@ class DeckShareProvider implements \OCP\Share\IShareProvider, IPartialShareProvi
 	 */
 	#[\Override]
 	public function delete(IShare $share) {
-		$this->deleteRemoteShares($share);
+		$this->remoteShareHelper->deleteRemoteSharesByParents([(int)$share->getId()]);
 		$qb = $this->dbConnection->getQueryBuilder();
 		$qb->delete('share')
 			->where($qb->expr()->eq('id', $qb->createNamedParameter($share->getId())));
@@ -355,26 +355,8 @@ class DeckShareProvider implements \OCP\Share\IShareProvider, IPartialShareProvi
 
 		$qb->executeStatement();
 
-		$this->remoteShareHelper->deleteExternalShare($share);
+		$this->remoteShareHelper->deleteRootExternalShare($share);
 		$this->attachmentCacheHelper->clearAttachmentCount((int)$share->getSharedWith());
-	}
-
-	private function deleteRemoteShares(IShare $share) {
-		$qb = $this->dbConnection->getQueryBuilder();
-		$qb->select('id', 'token')
-			->from('share')
-			->where($qb->expr()->eq('parent', $qb->createNamedParameter($share->getId())))
-			->andWhere($qb->expr()->eq('share_type', $qb->createNamedParameter(IShare::TYPE_REMOTE)));
-		$stmt = $qb->executeQuery();
-
-		while ($row = $stmt->fetchAssociative()) {
-			try {
-				$remoteShare = $this->shareManager->getShareByToken((string)$row['token']);
-				$this->shareManager->deleteShare($remoteShare);
-			} catch (\Exception $e) {
-				continue;
-			}
-		}
 	}
 
 	/**
