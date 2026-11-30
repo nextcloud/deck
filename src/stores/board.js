@@ -19,13 +19,31 @@ export const BOARD_FILTERS = {
 	SHARED: 'shared',
 }
 
+const DEFAULT_FILTER = { tags: [], users: [], due: '', unassigned: false, completed: 'both' }
+
+// Same pattern as the per-board viewMode storage below: keyed by board id so
+// the filter a user picked on one board doesn't leak into another.
+const filterStorageKey = (boardId) => `deck.filter.${boardId}`
+
+const loadStoredFilter = (boardId) => {
+	const stored = localStorage.getItem(filterStorageKey(boardId))
+	if (!stored) {
+		return { ...DEFAULT_FILTER }
+	}
+	try {
+		return { ...DEFAULT_FILTER, ...JSON.parse(stored) }
+	} catch {
+		return { ...DEFAULT_FILTER }
+	}
+}
+
 export const useBoardStore = defineStore('board', {
 	state: () => ({
 		currentBoard: null,
 		showArchived: false,
 		viewModeByBoard: {},
 		assignableUsers: [],
-		filter: { tags: [], users: [], due: '', unassigned: false, completed: 'both' },
+		filter: { ...DEFAULT_FILTER },
 		boardFilter: BOARD_FILTERS.ALL,
 		boards: loadState('deck', 'initialBoards', {}),
 	}),
@@ -133,6 +151,9 @@ export const useBoardStore = defineStore('board', {
 		},
 		setFilterInStore(filter) {
 			Object.assign(this.filter, filter)
+			if (this.currentBoard) {
+				localStorage.setItem(filterStorageKey(this.currentBoard.id), JSON.stringify(this.filter))
+			}
 		},
 		toggleShowArchived(newState = undefined) {
 			this.showArchived = newState !== undefined ? newState : !this.showArchived
@@ -145,7 +166,7 @@ export const useBoardStore = defineStore('board', {
 			localStorage.setItem(`deck.viewMode.${this.currentBoard.id}`, mode)
 		},
 		async loadBoardById(boardId) {
-			this.filter = { tags: [], users: [], due: '', unassigned: false, completed: 'both' }
+			this.filter = loadStoredFilter(boardId)
 			this.setCurrentBoard(null)
 			const board = await apiClient.loadById(boardId)
 			this.setCurrentBoard(board)
