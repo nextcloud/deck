@@ -253,7 +253,7 @@ class PermissionService {
 		}
 		// check for users
 		foreach ($acls as $acl) {
-			if (in_array($acl->getType(), [Acl::PERMISSION_TYPE_USER, Acl::PERMISSION_TYPE_REMOTE]) && $acl->getParticipant() === $userId) {
+			if ($acl->getType() === Acl::PERMISSION_TYPE_USER && $acl->getParticipant() === $userId) {
 				return $acl->getPermission($permission);
 			}
 
@@ -275,6 +275,13 @@ class PermissionService {
 			}
 		}
 		return $hasGroupPermission;
+	}
+
+	public function userCanShareBoard(int $boardId, string $userId): bool {
+		if ($this->userIsBoardOwner($boardId, $userId)) {
+			return true;
+		}
+		return $this->userCan($this->aclMapper->findAll($boardId), Acl::PERMISSION_SHARE, $userId);
 	}
 
 	public function getUserId(): ?string {

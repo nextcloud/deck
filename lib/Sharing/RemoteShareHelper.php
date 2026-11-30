@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\Deck\Sharing;
 
 use OC\Files\Filesystem;
+use OCA\Deck\AppInfo\Application;
 use OCA\Deck\Cache\AttachmentCacheHelper;
 use OCA\Deck\Service\ConfigService;
 use OCA\Files_Sharing\BackgroundJob\ExternalShareScanJob;
@@ -22,6 +23,7 @@ use OCP\Federation\ICloudIdManager;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
 use OCP\Files\ISetupManager;
+use OCP\Files\Mount\IMountManager;
 use OCP\IDBConnection;
 use OCP\IPreview;
 use OCP\IUser;
@@ -30,12 +32,12 @@ use OCP\Share\Exceptions\GenericShareException;
 use OCP\Share\Exceptions\ShareNotFound;
 use OCP\Share\IManager;
 use OCP\Share\IShare;
+use Psr\Container\ContainerInterface;
 
 class RemoteShareHelper {
 	public function __construct(
 		private readonly IDBConnection $dbConnection,
 		private readonly IManager $shareManager,
-		private readonly ExternalShareManager $externalShareManager,
 		private readonly AttachmentCacheHelper $attachmentCacheHelper,
 		private readonly IUserManager $userManager,
 		private readonly ICloudIdManager $cloudIdManager,
@@ -43,8 +45,9 @@ class RemoteShareHelper {
 		private readonly IJobList $jobList,
 		private readonly IRootFolder $rootFolder,
 		private readonly IPreview $preview,
-		private readonly \OC\Files\Mount\Manager $mountManager,
+		private readonly IMountManager $mountManager,
 		private readonly ISetupManager $setupManager,
+		private readonly ContainerInterface $container,
 	) {
 	}
 
@@ -58,11 +61,16 @@ class RemoteShareHelper {
 			return;
 		}
 
-		$this->deleteFederatedAttachmentShares($deckShareIds, $federatedCloudId);
+		$this->deleteRemoteSharesByParents($deckShareIds, $federatedCloudId);
 		$this->deleteExternalSharesSharedByFederatedUser($deckShareIds, $federatedCloudId);
 	}
 
-	public function deleteExternalShare(IShare $share): void {
+	public function deleteRootExternalShare(IShare $share): void {
+		$externalShareManager = $this->getExternalShareManager();
+		if ($externalShareManager === null) {
+			return;
+		}
+
 		$shareBy = $share->getSharedBy();
 
 		if (!$this->cloudIdManager->isValidCloudId($shareBy)) {
@@ -79,10 +87,15 @@ class RemoteShareHelper {
 			return;
 		}
 
-		$this->externalShareManager->declineShare($externalShare, $user);
+		$externalShareManager->declineShare($externalShare, $user);
 	}
 
 	public function findRootExternalShare(IShare $share, string $ownerCloudId): ExternalShare|false {
+		$externalShareManager = $this->getExternalShareManager();
+		if ($externalShareManager === null) {
+			return false;
+		}
+
 		$node = $share->getNode();
 		$cloudId = $this->cloudIdManager->resolveCloudId($ownerCloudId);
 		$mountPoint = str_replace('/' . $share->getShareOwner() . '/files', '', $node->getPath());
@@ -108,7 +121,7 @@ class RemoteShareHelper {
 			return false;
 		}
 
-		return $this->externalShareManager->getShare((string)$data['id'], $user);
+		return $externalShareManager->getShare((string)$data['id'], $user);
 	}
 
 	public function getRemoteFile(string $shareToken, string $remote, string $userId): ?array {
@@ -145,7 +158,12 @@ class RemoteShareHelper {
 		];
 	}
 
-	public function ensureAcceptRemoteShare(string $shareToken, string $remote, string $userId): ExternalShare {
+	public function ensureAcceptRemoteShare(string $shareToken, string $remote, string $userId): object {
+		$externalShareManager = $this->getExternalShareManager();
+		if ($externalShareManager === null) {
+			throw new GenericShareException('External share manager not available.');
+		}
+
 		$qb = $this->dbConnection->getQueryBuilder();
 		$qb->select('id', 'accepted', 'user')
 			->from('share_external')
@@ -167,22 +185,22 @@ class RemoteShareHelper {
 			throw new ShareNotFound();
 		}
 
-		$externalShare = $this->externalShareManager->getShare((string)$data['id'], $user);
+		$externalShare = $externalShareManager->getShare((string)$data['id'], $user);
 		if ($externalShare === false) {
 			throw new ShareNotFound();
 		}
 
-		if ((int)$data['accepted'] === 0 && !$this->externalShareManager->acceptShare($externalShare, $user)) {
+		if ((int)$data['accepted'] === 0 && !$externalShareManager->acceptShare($externalShare, $user)) {
 			throw new ShareNotFound();
 		}
 
-		$externalShare = $this->externalShareManager->getShare((string)$data['id'], $user);
+		$externalShare = $externalShareManager->getShare((string)$data['id'], $user);
 		if ($externalShare === false) {
 			throw new ShareNotFound();
 		}
 
 		if ($this->moveExternalShareToAttachmentFolder($externalShare, $user, $userId)) {
-			$externalShare = $this->externalShareManager->getShare((string)$data['id'], $user);
+			$externalShare = $externalShareManager->getShare((string)$data['id'], $user);
 			if ($externalShare === false) {
 				throw new ShareNotFound();
 			}
@@ -196,19 +214,24 @@ class RemoteShareHelper {
 	}
 
 	public function mountExternalShare(ExternalShare $externalShare, IUser $user): ExternalShareMount {
-		$this->setupManager->tearDown();
-		$this->setupManager->setupForUser($user);
-
 		$mountPoint = '/' . $user->getUID() . '/files/' . ltrim($externalShare->getMountpoint(), '/');
 		$existingMount = $this->getMountedExternalShare($mountPoint);
 		if ($existingMount !== null) {
 			return $existingMount;
 		}
 
-		throw new GenericShareException('Failed to mount external share.');
+		$this->setupManager->tearDown();
+		$this->setupManager->setupForUser($user);
+
+		return $this->getMountedExternalShare($mountPoint) ?? throw new GenericShareException('Failed to mount external share.');
 	}
 
 	private function moveExternalShareToAttachmentFolder(ExternalShare $externalShare, IUser $user, string $userId): bool {
+		$externalShareManager = $this->getExternalShareManager();
+		if ($externalShareManager === null) {
+			return false;
+		}
+
 		$attachmentFolder = trim($this->configService->getAttachmentFolder($userId), '/');
 		if ($attachmentFolder === '') {
 			return false;
@@ -226,7 +249,7 @@ class RemoteShareHelper {
 		}
 
 		$attachmentNode = $userFolder->get($attachmentFolder);
-		if (!$attachmentNode instanceof Folder) {
+		if (!$attachmentNode instanceof Folder || $attachmentNode->isShared()) {
 			return false;
 		}
 
@@ -235,7 +258,7 @@ class RemoteShareHelper {
 		$source = Filesystem::normalizePath('/' . $user->getUID() . '/files/' . ltrim($sourceMountPoint, '/'));
 		$target = Filesystem::normalizePath('/' . $user->getUID() . '/files/' . ltrim($targetMountPoint, '/'));
 
-		if ($source === $target || !$this->externalShareManager->setMountPoint($user, $source, $target)) {
+		if ($source === $target || !$externalShareManager->setMountPoint($user, $source, $target)) {
 			return false;
 		}
 
@@ -265,6 +288,19 @@ class RemoteShareHelper {
 		return null;
 	}
 
+	private function getExternalShareManager(): ?ExternalShareManager {
+		$externalShareManagerClass = 'OCA\\Files_Sharing\\External\\Manager';
+		if (!class_exists($externalShareManagerClass)) {
+			return null;
+		}
+
+		try {
+			return $this->container->get($externalShareManagerClass);
+		} catch (\Throwable $e) {
+			return null;
+		}
+	}
+
 	/**
 	 * @return int[]
 	 */
@@ -275,8 +311,7 @@ class RemoteShareHelper {
 			->innerJoin('s', 'deck_cards', 'c', $qb->expr()->eq($qb->expr()->castColumn('c.id', IQueryBuilder::PARAM_STR), 's.share_with'))
 			->innerJoin('c', 'deck_stacks', 'st', $qb->expr()->eq('st.id', 'c.stack_id'))
 			->where($qb->expr()->eq('s.share_type', $qb->createNamedParameter(IShare::TYPE_DECK, IQueryBuilder::PARAM_INT)))
-			->andWhere($qb->expr()->eq('st.board_id', $qb->createNamedParameter($boardId, IQueryBuilder::PARAM_INT)))
-			->andWhere($qb->expr()->eq('c.deleted_at', $qb->createNamedParameter(0, IQueryBuilder::PARAM_INT)));
+			->andWhere($qb->expr()->eq('st.board_id', $qb->createNamedParameter($boardId, IQueryBuilder::PARAM_INT)));
 
 		$cursor = $qb->executeQuery();
 		$shareIds = [];
@@ -289,31 +324,41 @@ class RemoteShareHelper {
 	}
 
 	/**
-	 * @param int[] $deckShareIds
+	 * @param int[] $parentShareIds
 	 */
-	private function deleteFederatedAttachmentShares(array $deckShareIds, string $federatedCloudId): void {
-		$qb = $this->dbConnection->getQueryBuilder();
-		$qb->select('id')
-			->from('share')
-			->where($qb->expr()->eq('share_type', $qb->createNamedParameter(IShare::TYPE_REMOTE, IQueryBuilder::PARAM_INT)))
-			->andWhere($qb->expr()->eq('share_with', $qb->createNamedParameter($federatedCloudId)))
-			->andWhere($qb->expr()->in('parent', $qb->createNamedParameter($deckShareIds, IQueryBuilder::PARAM_INT_ARRAY)));
-
-		$cursor = $qb->executeQuery();
-		$shareIds = [];
-		while ($row = $cursor->fetchAssociative()) {
-			$shareIds[] = (int)$row['id'];
-		}
-		$cursor->closeCursor();
-
-		if ($shareIds === []) {
+	public function deleteRemoteSharesByParents(array $parentShareIds, ?string $shareWith = null): void {
+		if ($parentShareIds === []) {
 			return;
 		}
 
-		$deleteQb = $this->dbConnection->getQueryBuilder();
-		$deleteQb->delete('share')
-			->where($deleteQb->expr()->in('id', $deleteQb->createNamedParameter($shareIds, IQueryBuilder::PARAM_INT_ARRAY)));
-		$deleteQb->executeStatement();
+		$qb = $this->dbConnection->getQueryBuilder();
+		$qb->select('token')
+			->from('share')
+			->where($qb->expr()->eq('share_type', $qb->createNamedParameter(IShare::TYPE_REMOTE, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->in('parent', $qb->createNamedParameter($parentShareIds, IQueryBuilder::PARAM_INT_ARRAY)));
+
+		if ($shareWith !== null) {
+			$qb->andWhere($qb->expr()->eq('share_with', $qb->createNamedParameter($shareWith)));
+		}
+
+		$cursor = $qb->executeQuery();
+		$tokens = [];
+		while ($row = $cursor->fetchAssociative()) {
+			$token = (string)$row['token'];
+			if ($token !== '') {
+				$tokens[] = $token;
+			}
+		}
+		$cursor->closeCursor();
+
+		foreach ($tokens as $token) {
+			try {
+				$remoteShare = $this->shareManager->getShareByToken($token);
+				$this->shareManager->deleteShare($remoteShare);
+			} catch (\Exception $e) {
+				continue;
+			}
+		}
 	}
 
 	/**
@@ -321,7 +366,7 @@ class RemoteShareHelper {
 	 */
 	private function deleteExternalSharesSharedByFederatedUser(array $deckShareIds, string $federatedCloudId): void {
 		$qb = $this->dbConnection->getQueryBuilder();
-		$qb->select('id', 'file_source', 'uid_owner', 'uid_initiator', 'share_with')
+		$qb->select('id', 'file_source', 'uid_owner', 'uid_initiator', 'share_with', 'share_type')
 			->from('share')
 			->where($qb->expr()->in('id', $qb->createNamedParameter($deckShareIds, IQueryBuilder::PARAM_INT_ARRAY)))
 			->andWhere($qb->expr()->eq('uid_initiator', $qb->createNamedParameter($federatedCloudId)));
@@ -342,7 +387,16 @@ class RemoteShareHelper {
 			$share->setNode(array_shift($files));
 			$share->setSharedBy((string)$row['uid_initiator']);
 			$share->setShareOwner((string)$row['uid_owner']);
-			$this->deleteExternalShare($share);
+			$this->deleteRootExternalShare($share);
+
+			if ((int)$row['share_type'] !== IShare::TYPE_DECK) {
+				continue;
+			}
+			try {
+				$this->shareManager->deleteShare($this->shareManager->getShareById(Application::APP_ID . ':' . $row['id']));
+			} catch (\Exception) {
+				continue;
+			}
 		}
 		$cursor->closeCursor();
 
@@ -350,14 +404,28 @@ class RemoteShareHelper {
 			return;
 		}
 
-		$deleteQb = $this->dbConnection->getQueryBuilder();
-		$deleteQb->delete('share')
-			->where($deleteQb->expr()->in('id', $deleteQb->createNamedParameter($shareIds, IQueryBuilder::PARAM_INT_ARRAY)))
-			->orWhere($deleteQb->expr()->in('parent', $deleteQb->createNamedParameter($shareIds, IQueryBuilder::PARAM_INT_ARRAY)));
-		$deleteQb->executeStatement();
-
 		foreach (array_keys($cardIds) as $cardId) {
 			$this->attachmentCacheHelper->clearAttachmentCount((int)$cardId);
 		}
+	}
+
+	public function findFederatedAttachmentShareToken(int $fileId, string $federatedCloudId): ?string {
+		$qb = $this->dbConnection->getQueryBuilder();
+		$qb->select('id', 'token')
+			->from('share')
+			->andWhere($qb->expr()->eq('share_type', $qb->createNamedParameter(IShare::TYPE_REMOTE)))
+			->andWhere($qb->expr()->eq('share_with', $qb->createNamedParameter($federatedCloudId)))
+			->andWhere($qb->expr()->eq('file_source', $qb->createNamedParameter($fileId, IQueryBuilder::PARAM_INT)))
+			->setMaxResults(1);
+
+		$cursor = $qb->executeQuery();
+		$data = $cursor->fetch();
+		$cursor->closeCursor();
+
+		if ($data === false) {
+			return null;
+		}
+
+		return $data['token'] ?? null;
 	}
 }

@@ -219,7 +219,10 @@ class AttachmentService {
 
 	public function acceptRemoteAttachment(int $cardId, string $token, $receiverUserId): void {
 		$this->permissionService->checkPermission($this->cardMapper, $cardId, Acl::PERMISSION_EDIT);
-		$this->permissionService->checkPermission($this->cardMapper, $cardId, Acl::PERMISSION_EDIT, $receiverUserId);
+		$boardId = $this->cardMapper->findBoardId($cardId);
+		if (!$this->permissionService->userCanShareBoard($boardId, $receiverUserId)) {
+			throw new NoPermissionException('Permission denied for remote attachment');
+		}
 
 		$userId = $this->permissionService->getUserId();
 		if (!$this->cloudIdManager->isValidCloudId($userId)) {

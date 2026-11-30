@@ -157,20 +157,20 @@ class ExternalBoardService {
 
 			// Localize mentions
 			foreach ($comment['mentions'] as $j => $mention) {
-				$localizedMention = $this->localizeRemoteUser($localBoard, ['uid' => $mention['mentionId'], 'remote' => $mention['mentionRemote']]);
+				$mentionCloudId = $mention['mentionCloudId'] ?? $mention['mentionId'];
+				if (str_starts_with($mentionCloudId, 'federated_user/')) {
+					$mentionCloudId = substr($mentionCloudId, strlen('federated_user/'));
+				}
+				$localizedMention = $this->localizeRemoteUser($localBoard, ['uid' => $mentionCloudId, 'remote' => $mention['mentionRemote']]);
 				if ($localizedMention instanceof User) {
-					$comments[$i]['message'] = str_replace('@"federated_user/' . $mention['mentionId'], '@"' . $localizedMention->getUID(), $comment['message']);
 					$comments[$i]['mentions'][$j]['mentionDisplayName'] = $localizedMention->getDisplayName();
-					$comments[$i]['mentions'][$j]['mentionId'] = $localizedMention->getUID();
 					$comments[$i]['mentions'][$j]['mentionRemote'] = null;
-					$comments[$i]['mentions'][$j]['mentionType'] = 'user';
+					$comments[$i]['mentions'][$j]['mentionUserId'] = $localizedMention->getUID();
 				}
 				if ($localizedMention instanceof FederatedUser) {
-					$comments[$i]['message'] = str_replace('@' . $mention['mentionId'], '@federated_user/' . $localizedMention->getUID(), $comment['message']);
 					$comments[$i]['mentions'][$j]['mentionDisplayName'] = $localizedMention->getCloudId()->getId();
-					$comments[$i]['mentions'][$j]['mentionId'] = $localizedMention->getCloudId()->getId();
+					$comments[$i]['mentions'][$j]['mentionCloudId'] = $localizedMention->getCloudId()->getId();
 					$comments[$i]['mentions'][$j]['mentionRemote'] = $localizedMention->getCloudId()->getRemote();
-					$comments[$i]['mentions'][$j]['mentionType'] = 'federated_user';
 				}
 			}
 		}
