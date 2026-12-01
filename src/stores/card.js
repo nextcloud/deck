@@ -5,6 +5,7 @@
 
 import moment from 'moment'
 import { defineStore } from 'pinia'
+import { cardInsertionIndex } from '../helpers/virtualCards.js'
 import { CardApi } from '../services/CardApi.js'
 import { useBoardStore } from './board.js'
 import { useSettingsStore } from './settings.js'
@@ -183,8 +184,9 @@ export const useCardStore = defineStore('card', {
 				})
 				.sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
 		},
-		cardById: (state) => (id) => {
-			return state.cards.find((card) => card.id === id)
+		cardById: (state) => {
+			const cards = new Map(state.cards.map((card) => [card.id, card]))
+			return (id) => cards.get(id)
 		},
 	},
 	actions: {
@@ -265,11 +267,11 @@ export const useCardStore = defineStore('card', {
 		},
 		updateCardsReorder(cards) {
 			for (const newCard of cards) {
-				const existingIndex = this.cards.findIndex((_card) => _card.id === newCard.id)
-				if (existingIndex !== -1) {
-					this.cards[existingIndex].order = newCard.order
-					this.cards[existingIndex].stackId = newCard.stackId
-					this.cards[existingIndex].done = newCard.done
+				const card = this.cardById(newCard.id)
+				if (card) {
+					card.order = newCard.order
+					card.stackId = newCard.stackId
+					card.done = newCard.done
 				}
 			}
 		},
@@ -305,10 +307,16 @@ export const useCardStore = defineStore('card', {
 			this.deleteCardFromStore(card)
 			useTrashbinStore().moveCardToTrash(card)
 		},
-		async reorderCard(card) {
+		async reorderCard(card, position) {
+			const stackCards = this.cards
+				.filter((item) => item.stackId === card.stackId && item.archived === card.archived)
+				.sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
+			if (position) {
+				card = { ...card, order: cardInsertionIndex(stackCards.filter((item) => item.id !== card.id), position) }
+			}
 			let i = 0
 			const newCards = []
-			for (const c of this.cardsByStack(card.stackId)) {
+			for (const c of stackCards) {
 				if (i === card.order) {
 					i++
 				}
