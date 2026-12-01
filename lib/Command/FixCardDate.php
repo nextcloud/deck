@@ -57,7 +57,7 @@ class FixCardDate extends Command {
 
 		// Fetch cards with date values and validate invalid years in PHP for DB portability.
 		$qb = $this->db->getQueryBuilder();
-		$qb->select('id', 'duedate')
+		$qb->select('id', 'duedate', 'done')
 			->from('deck_cards')
 			->where($qb->expr()->orX(
 				$qb->expr()->isNotNull('duedate'),
