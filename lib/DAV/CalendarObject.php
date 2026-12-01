@@ -12,7 +12,6 @@ use OCA\Deck\Db\Stack;
 use Sabre\CalDAV\ICalendarObject;
 use Sabre\DAV\Exception\Forbidden;
 use Sabre\DAVACL\IACL;
-use Sabre\VObject\Component\VCalendar;
 
 class CalendarObject implements ICalendarObject, IACL {
 
@@ -20,19 +19,11 @@ class CalendarObject implements ICalendarObject, IACL {
 	private $calendar;
 	/** @var string */
 	private $name;
-	/** @var Card|Stack */
-	private $sourceItem;
-	/** @var DeckCalendarBackend */
-	private $backend;
-	/** @var VCalendar */
-	private $calendarObject;
+	private ?string $content = null;
 
-	public function __construct(Calendar $calendar, string $name, DeckCalendarBackend $backend, $sourceItem) {
+	public function __construct(Calendar $calendar, string $name, private Card|Stack $sourceItem) {
 		$this->calendar = $calendar;
 		$this->name = $name;
-		$this->sourceItem = $sourceItem;
-		$this->backend = $backend;
-		$this->calendarObject = $this->sourceItem->getCalendarObject();
 	}
 
 	public function getOwner() {
@@ -60,9 +51,7 @@ class CalendarObject implements ICalendarObject, IACL {
 	}
 
 	public function get() {
-		if ($this->sourceItem) {
-			return $this->calendarObject->serialize();
-		}
+		return $this->content ??= $this->sourceItem->getCalendarObject()->serialize();
 	}
 
 	public function getContentType() {
@@ -70,11 +59,11 @@ class CalendarObject implements ICalendarObject, IACL {
 	}
 
 	public function getETag() {
-		return '"' . md5($this->sourceItem->getLastModified()) . '"';
+		return '"' . hash('sha256', $this->get()) . '"';
 	}
 
 	public function getSize() {
-		return mb_strlen($this->calendarObject->serialize());
+		return strlen($this->get());
 	}
 
 	public function delete() {
