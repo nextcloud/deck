@@ -137,11 +137,12 @@ export default {
 		},
 		formatedSharees() {
 			const result = this.unallocatedSharees.map(item => {
+				const shareWithDisplayNameUnique = Array.isArray(item.shareWithDisplayNameUnique) ? item.shareWithDisplayNameUnique[0] : item.shareWithDisplayNameUnique
 				const res = {
 					...item,
 					displayName: item.displayname || item.name || item.label || item.id,
 					user: item.id,
-					subname: item.shareWithDisplayNameUnique || item.subline || item.id, // NcSelectUser does its own pattern matching to filter things out
+					subname: shareWithDisplayNameUnique || item.subline || item.id, // NcSelectUser does its own pattern matching to filter things out
 					type: SOURCE_TO_SHARE_TYPE[item.source],
 				}
 				return res
