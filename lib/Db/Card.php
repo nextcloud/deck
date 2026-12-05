@@ -139,10 +139,8 @@ class Card extends RelationalEntity {
 		$calendar = new VCalendar();
 		$event = $calendar->createComponent('VTODO');
 		$event->UID = 'deck-card-' . $this->getId();
+		$event->DTSTAMP = new DateTime('@' . (int)$this->createdAt);
 		if ($this->getDuedate()) {
-			$creationDate = new DateTime();
-			$creationDate->setTimestamp($this->createdAt);
-			$event->DTSTAMP = $creationDate;
 			$event->DUE = new DateTime($this->getDuedate()->format('c'), new DateTimeZone('UTC'));
 		}
 		if ($this->getStartdate()) {
