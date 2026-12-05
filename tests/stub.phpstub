@@ -791,3 +791,35 @@ namespace OCA\Text\Db {
 	class Document extends \OCP\AppFramework\Db\Entity {
 	}
 }
+
+namespace OCP\Teams {
+	class TeamResource implements \JsonSerializable {
+		public function __construct(
+			ITeamResourceProvider $teamResourceProvider,
+			string $resourceId,
+			string $label,
+			string $url,
+			?string $iconSvg = null,
+			?string $iconURL = null,
+			?string $iconEmoji = null,
+			?string $referenceUrl = null,
+		) {}
+
+		public function getProvider(): ITeamResourceProvider {}
+		public function getId(): string {}
+		public function getLabel(): string {}
+		public function getUrl(): string {}
+		public function getReferenceUrl(): ?string {}
+		public function getIconSvg(): ?string {}
+		public function getIconURL(): ?string {}
+		public function getIconEmoji(): ?string {}
+		public function jsonSerialize(): array {}
+	}
+
+	interface ITeamOwnedResourceProvider extends ITeamResourceProvider {
+		/** @return list<TeamResource> */
+		public function getOwnedByTeam(string $teamId, string $userId, bool $isAdmin, ?TeamFolder $folder): array;
+		public function canCreateResource(string $teamId, string $userId, bool $isAdmin, ?TeamFolder $folder): bool;
+		public function createResource(string $teamId, string $teamName, string $userId, bool $isAdmin, ?TeamFolder $folder): string;
+	}
+}
