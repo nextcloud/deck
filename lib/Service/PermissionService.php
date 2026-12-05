@@ -277,6 +277,13 @@ class PermissionService {
 		return $hasGroupPermission;
 	}
 
+	public function userCanShareBoard(int $boardId, string $userId): bool {
+		if ($this->userIsBoardOwner($boardId, $userId)) {
+			return true;
+		}
+		return $this->userCan($this->aclMapper->findAll($boardId), Acl::PERMISSION_SHARE, $userId);
+	}
+
 	public function getUserId(): ?string {
 		if ($this->userId === null && $this->accessToken === null) {
 			return null;

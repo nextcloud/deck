@@ -8,7 +8,10 @@
 			<div class="reply--header">
 				<div class="reply--hint">
 					{{ t('deck', 'In reply to') }}
-					<NcUserBubble :user="comment.actorId" :displayName="comment.actorDisplayName" />
+					<NcUserBubble
+						:user="comment.actorRemote !== null ? undefined : comment.actorId"
+						:displayName="comment.actorDisplayName"
+						:isNoUser="comment.actorRemote !== null" />
 				</div>
 				<NcActions v-if="preview" class="reply--cancel">
 					<NcActionButton icon="icon-close" @click="$emit('cancel')">
@@ -27,7 +30,7 @@
 	</div>
 	<li v-else class="comment">
 		<div class="comment--header">
-			<NcAvatar :user="comment.actorId" />
+			<NcAvatar :user="comment.actorId" :isNoUser="comment.actorRemote !== null" />
 			<span class="username">
 				{{ comment.actorDisplayName }}
 			</span>
@@ -87,10 +90,12 @@ import { getCurrentUser } from '@nextcloud/auth'
 import { NcActionButton, NcActions, NcAvatar, NcRichText, NcUserBubble } from '@nextcloud/vue'
 import md5 from 'blueimp-md5'
 import moment from 'moment'
+import { mapState } from 'pinia'
 import { h } from 'vue'
 import ReplyIcon from 'vue-material-design-icons/ReplyOutline.vue'
 import CommentForm from './CommentForm.vue'
 import relativeDate from '../../mixins/relativeDate.js'
+import { useBoardStore } from '../../stores/board.js'
 import { useCommentStore } from '../../stores/comment.js'
 
 // Vue 2's `{ functional: true, render(createElement, context) }` signature no
@@ -160,6 +165,10 @@ export default {
 	},
 
 	computed: {
+		...mapState(useBoardStore, {
+			currentBoard: (state) => state.currentBoard,
+		}),
+
 		canEdit() {
 			return this.comment.actorId === getCurrentUser().uid
 		},
@@ -167,11 +176,12 @@ export default {
 		richText() {
 			return (comment) => {
 				let message = this.parsedMessage(comment.message)
-				comment.mentions.forEach((mention, index) => {
-					// Currently only [a-z\-_0-9] are allowed inside of placeholders so we use a hash of the mention id as a unique identifier
-					const hash = md5(mention.mentionId)
-					message = message.split('@' + mention.mentionId + '').join(`{user-${hash}}`)
-					message = message.split('@"' + mention.mentionId + '"').join(`{user-${hash}}`)
+				comment.mentions.forEach((mention) => {
+					const itemKey = this.mentionPlaceholderKey(mention)
+					this.mentionTokensInText(mention).forEach((token) => {
+						message = message.split('@' + token).join(`{${itemKey}}`)
+						message = message.split('@"' + token + '"').join(`{${itemKey}}`)
+					})
 				})
 				return message
 			}
@@ -180,12 +190,13 @@ export default {
 		richArgs() {
 			return (comment) => {
 				const mentions = [...comment.mentions]
-				const result = mentions.reduce((result, item, index) => {
-					const itemKey = 'user-' + md5(item.mentionId)
+				const result = mentions.reduce((result, item) => {
+					const itemKey = this.mentionPlaceholderKey(item)
+					const mentionUserId = item.mentionUserId ?? this.mentionIdentity(item)
 					result[itemKey] = {
 						component: AtMention,
 						props: {
-							user: item.mentionId,
+							user: mentionUserId,
 							displayName: item.mentionDisplayName,
 						},
 					}
@@ -209,6 +220,37 @@ export default {
 	},
 
 	methods: {
+		mentionIdentity(mention) {
+			const candidate = mention.mentionCloudId ?? mention.mentionId
+			if (candidate?.startsWith('federated_user/')) {
+				return candidate.substring('federated_user/'.length)
+			}
+			return candidate
+		},
+
+		mentionPlaceholderKey(mention) {
+			return `user-${md5(this.mentionIdentity(mention))}`
+		},
+
+		mentionTokensInText(mention) {
+			const tokens = new Set()
+			const addTokenVariants = (value) => {
+				if (!value) {
+					return
+				}
+				tokens.add(value)
+				if (value.startsWith('federated_user/')) {
+					tokens.add(value.substring('federated_user/'.length))
+				} else {
+					tokens.add(`federated_user/${value}`)
+				}
+			}
+
+			addTokenVariants(mention.mentionId)
+			addTokenVariants(mention.mentionCloudId)
+			return [...tokens]
+		},
+
 		replyTo() {
 			this.commentStore.setReplyTo(this.comment)
 		},
@@ -227,6 +269,7 @@ export default {
 			const data = {
 				comment: { id: this.comment.id, message },
 				cardId: this.comment.objectId,
+				boardId: this.currentBoard.id,
 			}
 			await this.commentStore.updateComment(data)
 			this.hideUpdateForm()
@@ -236,6 +279,7 @@ export default {
 			const data = {
 				id: this.comment.id,
 				cardId: this.comment.objectId,
+				boardId: this.currentBoard.id,
 			}
 			this.commentStore.deleteComment(data)
 		},
