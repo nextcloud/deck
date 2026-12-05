@@ -464,6 +464,55 @@ class CardServiceTest extends TestCase {
 		$this->assertEquals('ffffff', $actual->getColor());
 	}
 
+	public function testUpdateKeepsDoneWhenOmitted() {
+		$done = new \DateTime('2017-01-02T00:00:00+00:00');
+		$card = Card::fromParams([
+			'title' => 'Card title',
+			'archived' => 'false',
+			'stackId' => 234,
+		]);
+		$card->setDone($done);
+		$stack = Stack::fromParams([
+			'id' => 234,
+			'boardId' => 1337,
+		]);
+		$this->cardMapper->expects($this->once())->method('find')->willReturn($card);
+		$this->cardMapper->expects($this->once())->method('update')->willReturnCallback(function ($c) {
+			$c->setId(1);
+			return $c;
+		});
+		$this->stackMapper->expects($this->once())
+			->method('find')
+			->with(234)
+			->willReturn($stack);
+		$actual = $this->cardService->update(123, 'newtitle', 234, 'text', 'admin', 'foo', 999, '2017-01-01 00:00:00', null, null, null, null, null);
+		$this->assertSame($done, $actual->getDone());
+	}
+
+	public function testUpdateClearsDoneWhenNullProvided() {
+		$card = Card::fromParams([
+			'title' => 'Card title',
+			'archived' => 'false',
+			'stackId' => 234,
+		]);
+		$card->setDone(new \DateTime('2017-01-02T00:00:00+00:00'));
+		$stack = Stack::fromParams([
+			'id' => 234,
+			'boardId' => 1337,
+		]);
+		$this->cardMapper->expects($this->once())->method('find')->willReturn($card);
+		$this->cardMapper->expects($this->once())->method('update')->willReturnCallback(function ($c) {
+			$c->setId(1);
+			return $c;
+		});
+		$this->stackMapper->expects($this->once())
+			->method('find')
+			->with(234)
+			->willReturn($stack);
+		$actual = $this->cardService->update(123, 'newtitle', 234, 'text', 'admin', 'foo', 999, '2017-01-01 00:00:00', null, null, new OptionalNullableValue(null), null, null);
+		$this->assertNull($actual->getDone());
+	}
+
 	public function testUpdateKeepsColorWhenOmitted() {
 		$card = Card::fromParams([
 			'title' => 'Card title',
