@@ -47,7 +47,7 @@
     "@nextcloud/router": "^3.2.0",
     "@nextcloud/vue": "^9.14.1",
     "@vueuse/components": "^15.0.0",
-    "@vueuse/core": "^15.0.0",
+    "@vueuse/core": "^15.1.0",
     "blueimp-md5": "^2.19.0",
     "chroma-js": "^3.3.0",
     "dompurify": "^3.4.18",
