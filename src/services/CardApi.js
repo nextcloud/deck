@@ -79,8 +79,24 @@ export class CardApi {
 			})
 	}
 
-	updateCard(card, boardId) {
-		return axios.put(this.ocsUrl(`/cards/${card.id}`), { ...card, boardId })
+	/**
+	 * Update a card
+	 *
+	 * The description is only sent when explicitly requested: it may be edited
+	 * concurrently in a collaborative Text session, so the copy in the store can
+	 * be stale and must not overwrite the persisted one when other fields change.
+	 *
+	 * @param {object} card The card to update
+	 * @param {number} boardId The id of the board the card belongs to
+	 * @param {object} options Options
+	 * @param {boolean} options.withDescription Whether to send the description
+	 */
+	updateCard(card, boardId, { withDescription = false } = {}) {
+		const { description, ...cardWithoutDescription } = card
+		const payload = withDescription
+			? { ...cardWithoutDescription, description, boardId }
+			: { ...cardWithoutDescription, boardId }
+		return axios.put(this.ocsUrl(`/cards/${card.id}`), payload)
 			.then(
 				(response) => {
 					return Promise.resolve(response.data.ocs.data)
