@@ -56,7 +56,11 @@
 					v-if="card.labels && card.labels.length"
 					class="labels"
 					@click.stop="openCard">
-					<li v-for="label in labelsSorted" :key="label?.id ?? label?.title" :style="labelStyle(label)">
+					<li
+						v-for="label in labelsSorted"
+						:key="label?.id ?? label?.title"
+						:style="labelStyle(label)"
+						:title="label.title">
 						<span @click.stop="applyLabelFilter(label)">{{ label.title }}</span>
 					</li>
 				</ul>
