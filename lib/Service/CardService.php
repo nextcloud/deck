@@ -272,7 +272,7 @@ class CardService {
 	 * @throws \OCP\AppFramework\Db\MultipleObjectsReturnedException
 	 * @throws BadRequestException
 	 */
-	public function update(int $id, string $title, int $stackId, string $type, string $owner, string $description = '', int $order = 0, ?string $duedate = null, ?int $deletedAt = null, ?bool $archived = null, ?OptionalNullableValue $done = null, ?string $startdate = null, ?OptionalNullableValue $color = null): Card {
+	public function update(int $id, string $title, int $stackId, string $type, string $owner, ?string $description = null, int $order = 0, ?string $duedate = null, ?int $deletedAt = null, ?bool $archived = null, ?OptionalNullableValue $done = null, ?string $startdate = null, ?OptionalNullableValue $color = null): Card {
 		$this->cardServiceValidator->check(compact('id', 'title', 'stackId', 'type', 'owner', 'order', 'startdate', 'duedate', 'done'));
 
 		$this->permissionService->checkPermission($this->cardMapper, $id, Acl::PERMISSION_EDIT, allowDeletedCard: true);
@@ -294,7 +294,9 @@ class CardService {
 		}
 
 		$changes = new ChangeSet($card);
-		$this->trackDescriptionEditor($card);
+		if ($description !== null) {
+			$this->trackDescriptionEditor($card);
+		}
 		$card->setTitle($title);
 		$card->setStackId($stackId);
 		$card->setType($type);
@@ -330,10 +332,12 @@ class CardService {
 		$changes->setAfter($card);
 		$this->activityManager->triggerUpdateEvents(ActivityManager::DECK_OBJECT_CARD, $changes, ActivityManager::SUBJECT_CARD_UPDATE);
 
-		if ($card->getDescriptionPrev() === null) {
-			$card->setDescriptionPrev($card->getDescription());
+		if ($description !== null) {
+			if ($card->getDescriptionPrev() === null) {
+				$card->setDescriptionPrev($card->getDescription());
+			}
+			$card->setDescription($description);
 		}
-		$card->setDescription($description);
 
 		// @var Card $card
 		$card = $this->cardMapper->update($card);

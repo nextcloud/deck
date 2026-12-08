@@ -234,6 +234,7 @@ export default {
 	methods: {
 		...mapActions(useCardStore, {
 			updateCardDescInStore: 'updateCardDesc',
+			setCardDescriptionInStore: 'setCardDescription',
 		}),
 
 		...mapActions(useSettingsStore, ['setHasCardSaveError']),
@@ -247,6 +248,10 @@ export default {
 						context: { type: 'deck_card', id: this.card.id },
 						el: this.$refs.editor,
 						readOnly: !this.canEdit,
+						// Text saves the description itself, the store copy is only kept for display
+						onUpdate: ({ markdown }) => {
+							this.setCardDescriptionInStore({ cardId: this.card.id, description: markdown })
+						},
 					})
 				: await window.OCA.Text.createMarkdownContentEditor({
 						el: this.$refs.editor,
@@ -339,7 +344,7 @@ export default {
 			this.modalShow = false
 		},
 
-		clickedPreview(e) {
+		async clickedPreview(e) {
 			if (e.target.getAttribute('type') === 'checkbox') {
 				const clickedIndex = [...document.querySelector('#description-preview').querySelectorAll('input')].findIndex((li) => li.id === e.target.id)
 				const reg = /\[(X|\s|_|-)\]/ig
@@ -357,7 +362,9 @@ export default {
 					}
 					return match
 				})
-				this.$emit('change', updatedDescription)
+				this.description = updatedDescription
+				this.descriptionLastEdit = Date.now()
+				await this.saveDescription()
 			}
 		},
 

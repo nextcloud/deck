@@ -148,7 +148,7 @@ class ExternalBoardService {
 		int $stackId,
 		string $type,
 		string $owner,
-		string $description = '',
+		?string $description = null,
 		int $order = 0,
 		?string $duedate = null,
 		?int $deletedAt = null,
@@ -167,7 +167,6 @@ class ExternalBoardService {
 			'stackId' => $stackId,
 			'type' => $type,
 			'owner' => $owner,
-			'description' => $description,
 			'order' => $order,
 			'duedate' => $duedate,
 			'deletedAt' => $deletedAt,
@@ -175,6 +174,9 @@ class ExternalBoardService {
 			'done' => $done->getValue() ?? null,
 			'boardId' => $localBoard->getExternalId(),
 		];
+		if ($description !== null) {
+			$params['description'] = $description;
+		}
 		$resp = $this->proxy->put($participantCloudId->getId(), $shareToken, $url, $params);
 		return $this->proxy->getOcsData($resp);
 	}

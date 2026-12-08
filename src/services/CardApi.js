@@ -79,8 +79,29 @@ export class CardApi {
 			})
 	}
 
+	/**
+	 * Update a card without touching its description, which is saved separately
+	 * through updateCardDescription or the collaborative Text session
+	 *
+	 * @param {object} card the card to update
+	 * @param {number} boardId the id of the board the card belongs to
+	 */
 	updateCard(card, boardId) {
-		return axios.put(this.ocsUrl(`/cards/${card.id}`), { ...card, boardId })
+		const data = { ...card, boardId }
+		delete data.description
+		return this.putCard(card.id, data)
+	}
+
+	/**
+	 * @param {object} card the card including its description
+	 * @param {number} boardId the id of the board the card belongs to
+	 */
+	updateCardDescription(card, boardId) {
+		return this.putCard(card.id, { ...card, boardId })
+	}
+
+	putCard(cardId, data) {
+		return axios.put(this.ocsUrl(`/cards/${cardId}`), data)
 			.then(
 				(response) => {
 					return Promise.resolve(response.data.ocs.data)
