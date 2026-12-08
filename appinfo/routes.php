@@ -15,6 +15,7 @@ return [
 		['name' => 'page#indexCard', 'url' => '/board/{boardId}/card/{cardId}', 'verb' => 'GET'],
 
 		['name' => 'page#redirectToCard', 'url' => '/card/{cardId}', 'verb' => 'GET'],
+		['name' => 'page#redirectTrailingSlash', 'url' => '/{path}/', 'verb' => 'GET', 'requirements' => ['path' => 'upcoming|board(/[^/]+(/details|/card/[^/]+)?)?|card/[^/]+']],
 
 		// boards
 		['name' => 'board#index', 'url' => '/boards', 'verb' => 'GET'],
