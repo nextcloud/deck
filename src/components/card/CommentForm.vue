@@ -6,6 +6,7 @@
 <template>
 	<div class="comment-form">
 		<NcRichContenteditable
+			ref="editor"
 			v-model="commentText"
 			dir="auto"
 			:autoComplete="autoComplete"
@@ -105,6 +106,14 @@ export default {
 				this.error = t('deck', 'The comment cannot be longer than 1000 characters.')
 			}
 			return this.error === null ? content : null
+		},
+
+		focus() {
+			if (typeof this.$refs.editor?.focus === 'function') {
+				this.$refs.editor.focus()
+				return
+			}
+			this.$refs.editor?.$el?.querySelector('[contenteditable="true"]')?.focus()
 		},
 
 		submit() {
