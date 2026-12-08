@@ -172,9 +172,11 @@ class ExternalBoardService {
 			'duedate' => $duedate,
 			'deletedAt' => $deletedAt,
 			'archived' => $archived,
-			'done' => $done->getValue() ?? null,
 			'boardId' => $localBoard->getExternalId(),
 		];
+		if ($done !== null) {
+			$params['done'] = $done->getValue();
+		}
 		$resp = $this->proxy->put($participantCloudId->getId(), $shareToken, $url, $params);
 		return $this->proxy->getOcsData($resp);
 	}
