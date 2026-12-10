@@ -14,11 +14,14 @@ use OCA\Deck\Db\AclMapper;
 use OCA\Deck\Db\Board;
 use OCA\Deck\Db\BoardMapper;
 use OCA\Deck\Db\ChangeHelper;
+use OCA\Deck\Exceptions\FederationDisabledException;
 use OCA\Deck\Service\ConfigService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Db\MultipleObjectsReturnedException;
+use OCP\AppFramework\Http;
 use OCP\Common\Exception\NotFoundException;
 use OCP\EventDispatcher\IEventDispatcher;
+use OCP\Federation\Exceptions\ProviderCouldNotAddShareException;
 use OCP\Federation\ICloudFederationShare;
 use OCP\Federation\ICloudIdManager;
 use OCP\Federation\ISignedCloudFederationProvider;
@@ -46,7 +49,11 @@ class DeckFederationProvider implements ISignedCloudFederationProvider {
 
 	#[\Override]
 	public function shareReceived(ICloudFederationShare $share): string {
-		$this->configService->ensureFederationEnabled();
+		try {
+			$this->configService->ensureFederationEnabled();
+		} catch (FederationDisabledException $e) {
+			throw new ProviderCouldNotAddShareException('Deck federation is disabled on this server', '', Http::STATUS_SERVICE_UNAVAILABLE, $e);
+		}
 
 		$externalBoard = new Board();
 		$externalBoard->setTitle($share->getResourceName());

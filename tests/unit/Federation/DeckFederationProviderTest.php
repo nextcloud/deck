@@ -12,8 +12,11 @@ use OCA\Deck\Db\AclMapper;
 use OCA\Deck\Db\Board;
 use OCA\Deck\Db\BoardMapper;
 use OCA\Deck\Db\ChangeHelper;
+use OCA\Deck\Exceptions\FederationDisabledException;
 use OCA\Deck\Service\ConfigService;
+use OCP\AppFramework\Http;
 use OCP\EventDispatcher\IEventDispatcher;
+use OCP\Federation\Exceptions\ProviderCouldNotAddShareException;
 use OCP\Federation\ICloudFederationShare;
 use OCP\Federation\ICloudIdManager;
 use OCP\Log\Audit\CriticalActionPerformedEvent;
@@ -25,6 +28,7 @@ use Test\TestCase;
 class DeckFederationProviderTest extends TestCase {
 	private BoardMapper&MockObject $boardMapper;
 	private IEventDispatcher&MockObject $eventDispatcher;
+	private ConfigService&MockObject $configService;
 	private DeckFederationProvider $provider;
 
 	public function setUp(): void {
@@ -32,6 +36,7 @@ class DeckFederationProviderTest extends TestCase {
 
 		$this->boardMapper = $this->createMock(BoardMapper::class);
 		$this->eventDispatcher = $this->createMock(IEventDispatcher::class);
+		$this->configService = $this->createMock(ConfigService::class);
 		$notification = $this->createMock(INotification::class);
 		foreach (['setApp', 'setUser', 'setDateTime', 'setObject', 'setSubject'] as $method) {
 			$notification->method($method)->willReturnSelf();
@@ -45,7 +50,7 @@ class DeckFederationProviderTest extends TestCase {
 			$this->boardMapper,
 			$this->createMock(AclMapper::class),
 			$this->createMock(ChangeHelper::class),
-			$this->createMock(ConfigService::class),
+			$this->configService,
 			$this->eventDispatcher,
 		);
 	}
@@ -69,5 +74,22 @@ class DeckFederationProviderTest extends TestCase {
 				&& $event->getParameters() === ['boardId' => 5, 'sharedBy' => 'alice@remote.example', 'sharedWith' => 'bob', 'remoteBoardId' => '77']));
 
 		$this->assertSame('5', $this->provider->shareReceived($share));
+	}
+
+	public function testShareReceivedRejectsShareWhenFederationIsDisabled(): void {
+		$this->configService->method('ensureFederationEnabled')
+			->willThrowException(new FederationDisabledException());
+		$this->boardMapper->expects($this->never())->method('insert');
+
+		$share = $this->createMock(ICloudFederationShare::class);
+
+		try {
+			$this->provider->shareReceived($share);
+			$this->fail('Expected a ProviderCouldNotAddShareException');
+		} catch (ProviderCouldNotAddShareException $e) {
+			$this->assertSame('Deck federation is disabled on this server', $e->getMessage());
+			$this->assertSame(Http::STATUS_SERVICE_UNAVAILABLE, $e->getCode());
+			$this->assertInstanceOf(FederationDisabledException::class, $e->getPrevious());
+		}
 	}
 }
