@@ -109,6 +109,7 @@ OC.L10N.register(
     "Delete card" : "Forigi karton",
     "Archived boards" : "Arĥivigitaj tabuloj",
     "Shared with you" : "Kunhavata kun vi",
+    "Leave" : "Foriri",
     "An error occurred" : "Eraro okazis",
     "Edit board" : "Modifi tabulon",
     "Unarchive board" : "Elarĥivigi tabulon",
