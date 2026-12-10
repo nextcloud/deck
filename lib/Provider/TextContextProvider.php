@@ -73,6 +73,10 @@ class TextContextProvider implements IContext {
 		);
 	}
 
+	/**
+	 * Only checks edit permission, as read permission is already enforced
+	 * when the context is built in TextContextProviderFactory::build().
+	 */
 	#[\Override]
 	public function isReadOnly(): bool {
 		try {
