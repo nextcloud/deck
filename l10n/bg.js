@@ -268,6 +268,7 @@ OC.L10N.register(
     "No reminder" : "Няма напомняне",
     "Are you sure you want to delete the board {title}? This will delete all the data of this board including archived cards." : "Сигурни ли сте, че искате да изтриете таблото {title}? Това ще изтрие всички данни на това табло, включително архивираните карти.",
     "Delete the board?" : "Изтриване на таблото?",
+    "Leave" : "Напускане",
     "An error occurred" : "Възникна грешка",
     "Board details" : "Подробности за табло",
     "Edit board" : "Редактиране на табло",
