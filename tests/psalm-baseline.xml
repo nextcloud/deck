@@ -65,7 +65,7 @@
       <code><![CDATA[$createCardDate->date]]></code>
     </InvalidPropertyFetch>
   </file>
-  <file src="lib/Teams/DeckTeamResourceProvider.php">
+  <file src="lib/Teams/DeckTeamResourceProvider35.php">
     <FalsableReturnStatement>
       <code><![CDATA[file_get_contents(__DIR__ . '/../../img/deck-current.svg')]]></code>
     </FalsableReturnStatement>
