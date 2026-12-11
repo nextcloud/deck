@@ -79,6 +79,7 @@ OC.L10N.register(
     "Open link" : "Atvērt saiti",
     "Shared with you" : "Koplietots ar tevi",
     "No reminder" : "Nav atgādinājuma",
+    "Leave" : "Pamest",
     "An error occurred" : "Gadījās kļūda",
     "No notifications" : "Nav paziņojumu",
     "Advanced options" : "Papildu iespējas",
