@@ -64,7 +64,7 @@ export default {
 
 	computed: {
 		...mapState(useStackStore, ['stackById']),
-		...mapState(useBoardStore, ['boardById', 'boards']),
+		...mapState(useBoardStore, ['boardById', 'boards', 'currentBoard']),
 		activeBoards() {
 			return this.boards.filter((item) => item.deletedAt === 0 && item.archived === false && item.permissions?.PERMISSION_EDIT)
 		},
@@ -104,30 +104,36 @@ export default {
 			cloneCardInStore: 'cloneCard',
 		}),
 
-		openModal(card) {
-			this.card = card
-			this.selectedStack = this.stackById(this.card.stackId)
-			this.selectedBoard = this.boardById(this.selectedStack.boardId)
-			this.loadStacksFromBoard(this.selectedBoard)
+		openModal(payload) {
+			this.card = payload.card ?? payload
+			const sourceBoardId = this.card.boardId ?? this.stackById(this.card.stackId)?.boardId
+			this.selectedBoard = this.boardById(payload.targetBoardId ?? sourceBoardId)
+			this.loadStacksFromBoard(this.selectedBoard, !!payload.targetBoardId)
 			this.modalShow = true
 		},
 
-		async loadStacksFromBoard(board) {
+		async loadStacksFromBoard(board, selectFirstStack = false) {
+			this.selectedStack = ''
+			this.stacksFromBoard = []
 			try {
 				const url = generateOcsUrl(`/apps/deck/api/v1.0/stacks/${board.id}`)
 				const response = await axios.get(url)
-				this.stacksFromBoard = response.data.ocs.data
+				if (this.selectedBoard.id === board.id) {
+					this.stacksFromBoard = response.data.ocs.data.sort((a, b) => a.order - b.order)
+					this.selectedStack = this.stacksFromBoard.find((stack) => stack.id === this.card.stackId)
+						?? (selectFirstStack ? this.stacksFromBoard[0] : '') ?? ''
+				}
 			} catch (err) {
 				return err
 			}
 		},
 
 		async moveCard() {
-			this.copiedCard = { ...this.card }
-			this.copiedCard.stackId = this.selectedStack.id
-			await this.moveCardInStore({ card: this.copiedCard, oldBoardId: this.selectedBoard.id })
-			if (parseInt(this.selectedBoard.id) === parseInt(this.selectedStack.boardId)) {
-				this.addNewCardInStore({ ...this.copiedCard })
+			const card = { ...this.card, stackId: this.selectedStack.id }
+			const oldBoardId = this.card.boardId ?? this.stackById(this.card.stackId)?.boardId
+			await this.moveCardInStore({ card, oldBoardId })
+			if (this.currentBoard?.id === this.selectedBoard.id) {
+				this.addNewCardInStore(card)
 			}
 			this.modalShow = false
 		},
