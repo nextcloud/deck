@@ -113,9 +113,11 @@
 			@creating="animate = true"
 			@created="handleCardCreated" />
 
-		<Container
-			:getChildPayload="payloadForCard(stack.id)"
-			class="dnd-container"
+		<VirtualCardList
+			ref="cardList"
+			:cards="cardsByStack"
+			:targetCardId="targetCardId"
+			:keyboardLocked="shortcutLock"
 			groupName="stack"
 			data-click-closes-sidebar="true"
 			nonDragAreaSelector=".dragDisabled"
@@ -125,15 +127,15 @@
 			@dragStart="draggingCard = true"
 			@dragEnd="draggingCard = false"
 			@drop="($event) => onDropCard(stack.id, $event)">
-			<Draggable v-for="card in cardsByStack" :key="card.id">
+			<template #default="{ card }">
 				<transition
 					:appear="animate && !card.animated && (card.animated = true)"
 					appearClass="zoom-appear-class"
 					appearActiveClass="zoom-appear-active-class">
-					<CardItem :id="card.id" ref="card" :dragging="draggingCard" />
+					<CardItem :id="card.id" :ref="`card-${card.id}`" :dragging="draggingCard" />
 				</transition>
-			</Draggable>
-		</Container>
+			</template>
+		</VirtualCardList>
 
 		<StackCardAdd
 			v-if="canAddCard && !stackAddCardAtTop"
@@ -148,12 +150,12 @@ import { showUndo } from '@nextcloud/dialogs'
 import { NcActionButton, NcActions, NcModal } from '@nextcloud/vue'
 import { vOnClickOutside } from '@vueuse/components'
 import { mapActions, mapState } from 'pinia'
-import { Container, Draggable } from 'vue3-smooth-dnd'
 import ArchiveIcon from 'vue-material-design-icons/ArchiveOutline.vue'
 import CheckCircleOutline from 'vue-material-design-icons/CheckCircleOutline.vue'
 import CardItem from '../cards/CardItem.vue'
 import StackCardAdd from './StackCardAdd.vue'
-import logger from '../../logger.js'
+import VirtualCardList from './VirtualCardList.vue'
+import { cardDropPosition } from '../../helpers/virtualCards.js'
 import { useBoardStore } from '../../stores/board.js'
 import { useCardStore } from '../../stores/card.js'
 import { useSettingsStore } from '../../stores/settings.js'
@@ -169,8 +171,7 @@ export default {
 		NcActionButton,
 		CardItem,
 		StackCardAdd,
-		Container,
-		Draggable,
+		VirtualCardList,
 		NcModal,
 		ArchiveIcon,
 		CheckCircleOutline,
@@ -181,6 +182,11 @@ export default {
 	},
 
 	props: {
+		targetCardId: {
+			type: Number,
+			default: null,
+		},
+
 		dragging: {
 			type: Boolean,
 			default: false,
@@ -282,27 +288,10 @@ export default {
 		},
 
 		async onDropCard(stackId, event) {
-			const { addedIndex, removedIndex, payload } = event
-			const card = { ...payload }
-			if (this.stack.id === stackId) {
-				if (addedIndex !== null && removedIndex === null) {
-					// move card to new stack
-					card.stackId = stackId
-					card.order = addedIndex
-					logger.debug('Move card to stack', { stackId: card.stackId, order: card.order })
-					await this.reorderCardInStore(card)
-				}
-				if (addedIndex !== null && removedIndex !== null) {
-					card.order = addedIndex
-					logger.debug('Move card in stack', { stackId: card.stackId, order: card.order })
-					await this.reorderCardInStore(card)
-				}
-			}
-		},
-
-		payloadForCard(stackId) {
-			return (index) => {
-				return this.cardsByStack[index]
+			const { addedIndex, payload } = event
+			if (addedIndex !== null) {
+				const position = cardDropPosition(this.cardsByStack, payload.id, addedIndex)
+				await this.reorderCardInStore({ ...payload, stackId }, position)
 			}
 		},
 
@@ -348,11 +337,12 @@ export default {
 			this.editing = false
 		},
 
-		handleCardCreated(newCard) {
+		async handleCardCreated(newCard) {
+			await this.$nextTick()
+			await this.$refs.cardList.revealCard(newCard.id)
 			this.$nextTick(() => {
 				this.animate = false
-				// Refs of a v-for are registered in creation order, not in list order
-				this.$refs.card?.find((card) => card.id === newCard.id)?.scrollIntoView()
+				this.$refs[`card-${newCard.id}`]?.scrollIntoView()
 			})
 		},
 
