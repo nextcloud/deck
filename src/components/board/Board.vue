@@ -161,7 +161,7 @@ export default {
 	},
 
 	computed: {
-		...mapState(useStackStore, ['stacksByBoard']),
+		...mapState(useStackStore, ['stacksByBoard', 'stackById']),
 		...mapState(useCardStore, ['cardById']),
 		...mapState(useBoardStore, {
 			board: 'currentBoard',
@@ -190,6 +190,15 @@ export default {
 		isEmpty() {
 			return this.stacks.length === 0
 		},
+
+		routeCardId() {
+			// The card of the URL, once this board has loaded
+			const route = this.$route
+			if (this.loading || route?.name !== 'card' || parseInt(route.params.id) !== this.id) {
+				return null
+			}
+			return parseInt(route.params.cardId)
+		},
 	},
 
 	watch: {
@@ -199,6 +208,33 @@ export default {
 
 		showArchived() {
 			this.fetchData()
+		},
+
+		routeCardId(cardId) {
+			// Going back to an older card URL of this board reuses the board without a reload
+			if (!cardId) {
+				return
+			}
+			const loadId = this.loadId
+			const isCurrent = () => !this.disposed && loadId === this.loadId
+			const staleCheck = new Error('Superseded card check')
+			// Like fetchData, stop when the board unmounts, reloads or shows another card meanwhile
+			const whileCurrent = async (promise) => {
+				const result = await promise
+				if (!isCurrent() || this.routeCardId !== cardId) {
+					throw staleCheck
+				}
+				return result
+			}
+			this.showRouteCard(cardId, whileCurrent).catch((error) => {
+				if (error === staleCheck) {
+					return
+				}
+				logger.error('Failed to load board', { error })
+				if (isCurrent()) {
+					showError(error)
+				}
+			})
 		},
 
 		isEmpty(newValue) {
@@ -265,13 +301,8 @@ export default {
 				await whileCurrent(Promise.all([this.loadBoardById(boardId), this.loadStacks(boardId)]))
 
 				const routeCardId = this.$route?.params?.cardId ? parseInt(this.$route.params.cardId) : null
-				// If an archived card is requested, and we cannot find it in the current we load the archived stacks instead
-				if (routeCardId && !this.cardById(routeCardId)) {
-					await whileCurrent(this.loadArchivedStacks(boardId))
-
-					if (this.cardById(routeCardId)) {
-						this.toggleShowArchived(true)
-					}
+				if (routeCardId) {
+					await this.showRouteCard(routeCardId, whileCurrent)
 				}
 
 				await whileCurrent(this.closeSession())
@@ -288,6 +319,26 @@ export default {
 				if (isCurrentLoad()) {
 					this.loading = false
 				}
+			}
+		},
+
+		async showRouteCard(cardId, whileCurrent = (promise) => promise) {
+			const card = this.cardById(cardId)
+			if (card && this.stackById(card.stackId)?.boardId === this.id) {
+				return
+			}
+			// If an archived card is requested, and we cannot find it in the current we load the archived stacks instead
+			if (!card) {
+				await whileCurrent(this.loadArchivedStacks(this.id, cardId))
+
+				if (this.cardById(cardId)) {
+					this.toggleShowArchived(true)
+					return
+				}
+			}
+			if (parseInt(this.$route.params.cardId) === cardId) {
+				// The card is no longer on this board (moved or deleted): show the board without it
+				this.$router.replace({ name: 'board', params: { id: this.id } })
 			}
 		},
 
