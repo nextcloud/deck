@@ -494,6 +494,59 @@ class CardServiceTest extends TestCase {
 		$this->assertSame('ff0000', $actual->getColor());
 	}
 
+	public function testUpdateKeepsDescriptionWhenOmitted() {
+		$card = Card::fromParams([
+			'title' => 'Card title',
+			'archived' => 'false',
+			'stackId' => 234,
+		]);
+		$card->setDescription('Description written in the collaborative editor');
+		$card->resetUpdatedFields();
+		$stack = Stack::fromParams([
+			'id' => 234,
+			'boardId' => 1337,
+		]);
+		$this->cardMapper->expects($this->once())->method('find')->willReturn($card);
+		$this->cardMapper->expects($this->once())->method('update')->willReturnCallback(function ($c) {
+			$c->setId(1);
+			return $c;
+		});
+		$this->stackMapper->expects($this->once())
+			->method('find')
+			->with(234)
+			->willReturn($stack);
+		$actual = $this->cardService->update(123, 'newtitle', 234, 'text', 'admin', null, 999, '2017-01-01 00:00:00');
+		$this->assertSame('newtitle', $actual->getTitle());
+		$this->assertSame('Description written in the collaborative editor', $actual->getDescription());
+		$this->assertArrayNotHasKey('description', $actual->getUpdatedFields());
+		$this->assertArrayNotHasKey('descriptionPrev', $actual->getUpdatedFields());
+		$this->assertArrayNotHasKey('lastEditor', $actual->getUpdatedFields());
+	}
+
+	public function testUpdateSetsEmptyDescriptionWhenProvided() {
+		$card = Card::fromParams([
+			'title' => 'Card title',
+			'archived' => 'false',
+			'stackId' => 234,
+		]);
+		$card->setDescription('Old description');
+		$stack = Stack::fromParams([
+			'id' => 234,
+			'boardId' => 1337,
+		]);
+		$this->cardMapper->expects($this->once())->method('find')->willReturn($card);
+		$this->cardMapper->expects($this->once())->method('update')->willReturnCallback(function ($c) {
+			$c->setId(1);
+			return $c;
+		});
+		$this->stackMapper->expects($this->once())
+			->method('find')
+			->with(234)
+			->willReturn($stack);
+		$actual = $this->cardService->update(123, 'newtitle', 234, 'text', 'admin', '', 999, '2017-01-01 00:00:00');
+		$this->assertSame('', $actual->getDescription());
+	}
+
 	public function testUpdateClearsColorWhenNullProvided() {
 		$card = Card::fromParams([
 			'title' => 'Card title',
