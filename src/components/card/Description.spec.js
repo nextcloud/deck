@@ -21,6 +21,7 @@ jest.mock('../../stores/card.js', () => ({}))
 jest.mock('../../stores/settings.js', () => ({}))
 
 const originalWindow = global.window
+const originalDocument = global.document
 
 function context(collaborative = true) {
 	return reactive({
@@ -33,6 +34,7 @@ function context(collaborative = true) {
 		descriptionSaveTimeout: null,
 		saveDescription: jest.fn().mockResolvedValue(),
 		updateDescription: jest.fn(),
+		setCardDescriptionInStore: jest.fn(),
 		destroyEditor() {
 			return Description.methods.destroyEditor.call(this)
 		},
@@ -49,6 +51,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	global.window = originalWindow
+	global.document = originalDocument
 })
 
 describe('description editor lifecycle', () => {
@@ -85,7 +88,18 @@ describe('description editor lifecycle', () => {
 			context: { type: 'deck_card', id: 20 },
 			el: description.$refs.editor,
 			readOnly: true,
+			onUpdate: expect.any(Function),
 		})
+	})
+
+	it('mirrors collaborative edits into the card store without saving', async () => {
+		const description = context()
+		window.OCA.Text.createCollaborativeEditor.mockResolvedValue({ destroy: jest.fn() })
+		await Description.methods.setupEditor.call(description)
+		const { onUpdate } = window.OCA.Text.createCollaborativeEditor.mock.calls[0][0]
+		onUpdate({ markdown: 'Updated description' })
+		expect(description.setCardDescriptionInStore).toHaveBeenCalledWith({ cardId: 20, description: 'Updated description' })
+		expect(description.saveDescription).not.toHaveBeenCalled()
 	})
 
 	it('does not create an editor after unmount during initial cleanup', async () => {
@@ -130,6 +144,17 @@ describe('description editor lifecycle', () => {
 		description.editor = { destroy }
 		await description.destroyEditor()
 		expect(destroy).toHaveBeenCalledTimes(1)
+	})
+
+	it('saves a checkbox toggled in the preview', async () => {
+		const description = context(false)
+		description.card.description = '- [ ] first\n- [ ] second'
+		global.document = { querySelector: () => ({ querySelectorAll: () => [{ id: 'task-item-0' }, { id: 'task-item-1' }] }) }
+		await Description.methods.clickedPreview.call(description, {
+			target: { id: 'task-item-1', getAttribute: () => 'checkbox' },
+		})
+		expect(description.description).toBe('- [ ] first\n- [x] second')
+		expect(description.saveDescription).toHaveBeenCalled()
 	})
 
 	it('reports editor destruction failures', async () => {

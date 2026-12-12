@@ -78,7 +78,16 @@ class CardControllerTest extends TestCase {
 			->method('update')
 			->with(1, 'title', 3, 'text', $this->userId, 'foo', 5, '2017-01-01 00:00:00')
 			->willReturn($card);
-		$this->assertEquals($card, $this->controller->update(1, 'title', 3, 'text', 5, 'foo', '2017-01-01 00:00:00', null));
+		$this->assertEquals($card, $this->controller->update(1, 'title', 3, 'text', 5, '2017-01-01 00:00:00', null, description: 'foo'));
+	}
+
+	public function testUpdateWithoutDescription(): void {
+		$card = $this->createMock(Card::class);
+		$this->cardService->expects($this->once())
+			->method('update')
+			->with(1, 'title', 3, 'text', $this->userId, null, 5, '2017-01-01 00:00:00')
+			->willReturn($card);
+		$this->assertEquals($card, $this->controller->update(1, 'title', 3, 'text', 5, '2017-01-01 00:00:00', null));
 	}
 
 	public function testDelete(): void {
