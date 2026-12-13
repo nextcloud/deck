@@ -35,11 +35,16 @@ class ResizeObserverMock {
 	}
 
 	flush() {
-		this.callback([...this.elements].map((target) => ({
-			target,
-			contentRect: { height: target.classList.contains('dnd-container') ? 500 : 100, width: 300 },
-			borderBoxSize: [{ blockSize: target.classList.contains('dnd-container') ? 500 : 100, inlineSize: 300 }],
-		})))
+		this.callback([...this.elements].map((target) => {
+			const height = target.classList.contains('dnd-container')
+				? 500
+				: Number(target.querySelector('.card')?.dataset.height) || 100
+			return {
+				target,
+				contentRect: { height, width: 300 },
+				borderBoxSize: [{ blockSize: height, inlineSize: 300 }],
+			}
+		}))
 	}
 }
 
@@ -65,7 +70,7 @@ async function renderLists(lists, props = {}) {
 				...state.props,
 				onDrop: (event) => drops(stack, event),
 			}, {
-				default: ({ card }) => h('article', { class: 'card', tabindex: 0 }, [
+				default: ({ card }) => h('article', { class: 'card', tabindex: 0, 'data-height': card.height || 100 }, [
 					card.title,
 					h('button', { class: 'dragDisabled' }, 'Actions'),
 				]),
@@ -267,6 +272,135 @@ describe('virtual card lists', () => {
 		mouse(document, 'mouseup', 50, 25)
 		await settle()
 		expect(drops).toHaveBeenCalledWith(0, expect.objectContaining({ addedIndex: 0 }))
+	})
+
+	it('preserves the source layout until cards of different heights are remeasured', async () => {
+		const variableCards = [
+			{ id: 1, height: 100 },
+			{ id: 2, height: 120 },
+			{ id: 3, height: 80 },
+			{ id: 4, height: 100 },
+		]
+		const { lists, state } = await renderLists([variableCards, []])
+		mouse(lists[0].find('[data-card-id="1"] .card').element, 'mousedown', 50, 50)
+		mouse(document, 'mousemove', 60, 50)
+		await settle()
+		mouse(document, 'mousemove', 370, 150)
+		await settle()
+		mouse(document, 'mouseup', 370, 150)
+		await nextTick()
+		state.lists[0] = variableCards.slice(1)
+		state.lists[1] = variableCards.slice(0, 1)
+		await nextTick()
+		await nextTick()
+
+		const next = lists[0].find('[data-card-id="3"]').element
+		expect(next.style.top).toBe('100px')
+		expect(next.style.transform).toBe('translateY(20px)')
+
+		await settle()
+		expect(next.style.top).toBe('120px')
+		expect(next.style.transform).toBe('')
+	})
+
+	it('preserves the target layout until inserted cards are remeasured', async () => {
+		const source = [{ id: 1, height: 100 }]
+		const target = [
+			{ id: 2, height: 120 },
+			{ id: 3, height: 80 },
+			{ id: 4, height: 100 },
+		]
+		const { lists, state } = await renderLists([source, target])
+		mouse(lists[0].find('[data-card-id="1"] .card').element, 'mousedown', 50, 50)
+		mouse(document, 'mousemove', 60, 50)
+		await settle()
+		mouse(document, 'mousemove', 370, 130)
+		await settle()
+		mouse(document, 'mouseup', 370, 130)
+		await nextTick()
+		state.lists[0] = []
+		state.lists[1] = [target[0], source[0], target[1], target[2]]
+		await nextTick()
+		await nextTick()
+
+		const next = lists[1].find('[data-card-id="3"]').element
+		expect(next.style.top).toBe('200px')
+		expect(next.style.transform).toBe('translateY(20px)')
+		await settle()
+		expect(next.style.top).toBe('220px')
+		expect(next.style.transform).toBe('')
+	})
+
+	it('finishes a card shift smoothly when the card is dropped mid-animation', async () => {
+		const variableCards = [
+			{ id: 1, height: 100 },
+			{ id: 2, height: 120 },
+			{ id: 3, height: 80 },
+			{ id: 4, height: 100 },
+		]
+		const { lists, state } = await renderLists([variableCards, []])
+		mouse(lists[0].find('[data-card-id="1"] .card').element, 'mousedown', 50, 50)
+		mouse(document, 'mousemove', 60, 50)
+		await settle()
+		mouse(document, 'mousemove', 370, 150)
+		await settle()
+		const next = lists[0].find('[data-card-id="3"]').element
+		const virtualList = lists[0].vm.$refs.list
+		const top = lists[0].element.getBoundingClientRect().top - virtualList.scrollOffset
+			+ virtualList.getItemOffset(2) - virtualList.getItemSize(0) + 40
+		next.getBoundingClientRect = () => ({
+			x: 0,
+			y: top,
+			top,
+			left: 0,
+			right: 300,
+			bottom: top + 80,
+			width: 300,
+			height: 80,
+		})
+		mouse(document, 'mouseup', 370, 150)
+		await nextTick()
+		state.lists[0] = variableCards.slice(1)
+		state.lists[1] = variableCards.slice(0, 1)
+		await nextTick()
+		await nextTick()
+
+		const content = next.querySelector('.virtual-card-content')
+		expect(content.style.transform).toBe('translateY(40px)')
+		jest.advanceTimersByTime(40)
+		await nextTick()
+		expect(content.style.transform).toBe('')
+		expect(lists[0].classes()).toContain('dnd-container--settling')
+		jest.advanceTimersByTime(250)
+		await nextTick()
+		expect(lists[0].classes()).not.toContain('dnd-container--settling')
+	})
+
+	it('preserves the preview when cards are reordered within a column', async () => {
+		const variableCards = [
+			{ id: 1, height: 100 },
+			{ id: 2, height: 120 },
+			{ id: 3, height: 80 },
+			{ id: 4, height: 100 },
+		]
+		const { lists, state } = await renderLists([variableCards])
+		mouse(lists[0].find('[data-card-id="1"] .card').element, 'mousedown', 50, 50)
+		mouse(document, 'mousemove', 60, 50)
+		await settle()
+		mouse(document, 'mousemove', 50, 280)
+		await settle()
+		mouse(document, 'mouseup', 50, 280)
+		await nextTick()
+		state.lists[0] = [variableCards[1], variableCards[2], variableCards[0], variableCards[3]]
+		await nextTick()
+		await nextTick()
+
+		const next = lists[0].find('[data-card-id="3"]').element
+		expect(next.style.top).toBe('100px')
+		expect(next.style.transform).toBe('translateY(20px)')
+		await settle()
+		expect(next.style.top).toBe('120px')
+		expect(next.style.transform).toBe('')
 	})
 
 	it('does not include the source column bottom padding in the drop gap', async () => {

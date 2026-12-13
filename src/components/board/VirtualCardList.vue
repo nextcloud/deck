@@ -9,6 +9,7 @@
 		class="dnd-container"
 		:class="{
 			'dnd-container--dragging': dragging,
+			'dnd-container--settling': settling,
 			'dnd-container--drop-empty': overList && !cards.length,
 			'dnd-container--expanded': overList && sourceIndex === -1,
 		}"
@@ -19,11 +20,15 @@
 		:keepMounted="keptIndexes"
 		:itemProps="itemProps"
 		@scroll="onListChange"
-		@resize="onListChange"
+		@resize="onResize"
 		@focusin="onFocus"
 		@keydown="navigate">
 		<template #default="{ item: card, index }">
-			<div :key="card.id" class="virtual-card-content" :class="{ 'virtual-card-content--last': index === cards.length - 1 }">
+			<div
+				:key="card.id"
+				class="virtual-card-content"
+				:class="{ 'virtual-card-content--last': index === cards.length - 1 }"
+				:style="{ transform: settleOffsets?.has(card.id) ? `translateY(${settleOffsets.get(card.id)}px)` : undefined }">
 				<slot :card="card" />
 			</div>
 		</template>
@@ -63,6 +68,14 @@ export default {
 			dropIndex: null,
 			overList: false,
 			released: false,
+			pendingOffsets: null,
+			preservedOffsets: null,
+			settleOffsets: null,
+			settling: false,
+			settleFrame: null,
+			settleTimer: null,
+			pendingOffsetsTimer: null,
+			preservedOffsetsTimer: null,
 			dnd: null,
 		}
 	},
@@ -79,6 +92,10 @@ export default {
 
 		sourceIndex() {
 			return this.cards.findIndex((card) => card.id === this.activeDragId)
+		},
+
+		cardIds() {
+			return this.cards.map((card) => card.id)
 		},
 
 		dndOptions() {
@@ -114,6 +131,41 @@ export default {
 			}
 		},
 
+		cardIds() {
+			if (this.pendingOffsets) {
+				const { positions, animation } = this.pendingOffsets
+				this.preservedOffsets = positions
+				this.pendingOffsets = null
+				clearTimeout(this.pendingOffsetsTimer)
+				clearTimeout(this.preservedOffsetsTimer)
+				this.preservedOffsetsTimer = setTimeout(() => {
+					this.preservedOffsets = null
+				}, 500)
+				if (animation.size) {
+					this.settleOffsets = animation
+					this.$nextTick(() => {
+						if (this.settleOffsets !== animation) {
+							return
+						}
+						// Paint the current positions before transitioning to the final ones.
+						this.settleFrame = requestAnimationFrame(() => {
+							this.settleFrame = requestAnimationFrame(() => {
+								this.settling = true
+								this.settleOffsets = null
+								this.settleTimer = setTimeout(() => {
+									this.settling = false
+								}, 250)
+							})
+						})
+					})
+				}
+			} else if (this.preservedOffsets || this.settleOffsets || this.settling) {
+				this.preservedOffsets = null
+				this.stopSettling()
+				clearTimeout(this.preservedOffsetsTimer)
+			}
+		},
+
 		dndOptions(options) {
 			this.dnd?.setOptions(options, false)
 		},
@@ -127,11 +179,14 @@ export default {
 
 	beforeUnmount() {
 		this.stopTracking()
+		clearTimeout(this.pendingOffsetsTimer)
+		clearTimeout(this.preservedOffsetsTimer)
+		this.stopSettling()
 		this.dnd?.dispose()
 	},
 
 	methods: {
-		itemProps({ item, index }) {
+		cardShift(index) {
 			let shift = 0
 			if (this.dragging && index !== this.sourceIndex) {
 				const afterSource = this.sourceIndex !== -1 && index > this.sourceIndex
@@ -140,6 +195,15 @@ export default {
 				if (this.overList && this.dropIndex !== null && visibleIndex >= this.dropIndex) {
 					shift += this.dragHeight
 				}
+			}
+			return shift
+		},
+
+		itemProps({ item, index }) {
+			let shift = this.cardShift(index)
+			const preserved = this.preservedOffsets?.get(item.id)
+			if (!this.dragging && preserved !== undefined) {
+				shift = preserved - this.$refs.list.getItemOffset(index)
 			}
 			return {
 				class: {
@@ -209,6 +273,11 @@ export default {
 		},
 
 		dragStart(event) {
+			this.pendingOffsets = null
+			this.preservedOffsets = null
+			clearTimeout(this.pendingOffsetsTimer)
+			clearTimeout(this.preservedOffsetsTimer)
+			this.stopSettling()
 			this.draggedId = event.isSource ? event.payload.id : null
 			this.dragging = event.willAcceptDrop
 			this.activeDragId = this.dragging ? event.payload.id : null
@@ -247,6 +316,14 @@ export default {
 			if (this.dragging && this.pointer) {
 				this.updateDropIndex()
 			}
+		},
+
+		onResize() {
+			if (this.preservedOffsets) {
+				this.preservedOffsets = null
+				clearTimeout(this.preservedOffsetsTimer)
+			}
+			this.onListChange()
 		},
 
 		updateDropIndex() {
@@ -304,6 +381,33 @@ export default {
 
 		dragEnd(event) {
 			this.stopTracking()
+			if (this.dragging && this.released && (event.isSource || this.overList)) {
+				const list = this.$refs.list
+				// Preserve the preview until virtua remeasures the reordered indexes.
+				const positions = markRaw(new Map(this.cards.map((card, index) => [
+					card.id,
+					index === this.sourceIndex && this.overList
+						? this.dropOffset(this.dropIndex)
+						: list.getItemOffset(index) + this.cardShift(index),
+				])))
+				const animation = markRaw(new Map())
+				const viewportTop = list.$el.getBoundingClientRect().top
+				for (const element of list.$el.querySelectorAll('[data-card-id]')) {
+					const id = Number(element.dataset.cardId)
+					if (id !== this.activeDragId && positions.has(id)) {
+						const current = element.getBoundingClientRect().top - viewportTop + list.scrollOffset
+						const shift = current - positions.get(id)
+						if (Math.abs(shift) > 0.5) {
+							animation.set(id, shift)
+						}
+					}
+				}
+				this.pendingOffsets = markRaw({ positions, animation })
+				clearTimeout(this.pendingOffsetsTimer)
+				this.pendingOffsetsTimer = setTimeout(() => {
+					this.pendingOffsets = null
+				}, 0)
+			}
 			if (this.dragging && event.willAcceptDrop && this.released && this.overList && this.dropIndex !== null) {
 				const addedIndex = this.dropIndex
 				// Finish smooth-dnd's DOM cleanup before updating the card store.
@@ -327,6 +431,13 @@ export default {
 			window.removeEventListener('mouseup', this.trackRelease, true)
 			window.removeEventListener('touchend', this.trackRelease, true)
 		},
+
+		stopSettling() {
+			cancelAnimationFrame(this.settleFrame)
+			clearTimeout(this.settleTimer)
+			this.settleOffsets = null
+			this.settling = false
+		},
 	},
 }
 </script>
@@ -347,9 +458,6 @@ export default {
 
 .dnd-container :deep(.smooth-dnd-container.vertical) {
 	min-height: 100%;
-}
-
-.dnd-container--dragging :deep(.smooth-dnd-container.vertical) {
 	pointer-events: auto !important;
 }
 
@@ -379,8 +487,13 @@ export default {
 	padding-bottom: $stack-gap;
 }
 
+.dnd-container--settling .virtual-card-content {
+	transition: transform 200ms ease;
+}
+
 @media (prefers-reduced-motion: reduce) {
-	.dnd-container--dragging :deep(.virtual-card) {
+	.dnd-container--dragging :deep(.virtual-card),
+	.dnd-container--settling .virtual-card-content {
 		transition: none;
 	}
 }
