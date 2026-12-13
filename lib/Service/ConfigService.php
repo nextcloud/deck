@@ -132,7 +132,7 @@ class ConfigService {
 		}
 		// Admins can set the default for users who have not chosen yet:
 		// occ config:app:set deck cardIdBadge --value=yes|no
-		$defaultState = $this->config->getAppValue(Application::APP_ID, 'cardIdBadge', 'no') === 'yes';
+		$defaultState = $this->config->getAppValue(Application::APP_ID, 'cardIdBadge', 'yes') === 'yes';
 
 		return (bool)$this->config->getUserValue($userId, Application::APP_ID, 'cardIdBadge', $defaultState);
 	}

@@ -62,7 +62,7 @@ class ConfigServiceTest extends TestCase {
 
 	public static function dataCardIdBadgeDefault(): array {
 		return [
-			'no admin default' => [null, false],
+			'no admin default' => [null, true],
 			'admin default on' => ['yes', true],
 			'admin default off' => ['no', false],
 		];
