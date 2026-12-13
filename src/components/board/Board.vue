@@ -410,24 +410,6 @@ export default {
 				display: flex;
 				flex-direction: column;
 				position: relative;
-
-				.smooth-dnd-container.vertical {
-					display: flex;
-					flex-direction: column;
-					gap: $stack-gap;
-					padding: $stack-gap;
-					margin: 0 calc(#{$stack-gap} * -1);
-					overflow-y: auto;
-					scrollbar-gutter: stable;
-				}
-
-				.smooth-dnd-container.vertical > .smooth-dnd-draggable-wrapper {
-					overflow: initial;
-				}
-
-				.smooth-dnd-container.vertical .smooth-dnd-draggable-wrapper {
-					height: auto;
-				}
 			}
 		}
 	}

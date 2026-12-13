@@ -3,31 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-export const ESTIMATED_CARD_HEIGHT = 160
-
-export function cardOffsets(cards, heights, gap) {
-	const offsets = [0]
-	for (const card of cards) {
-		offsets.push(offsets.at(-1) + (heights[card.id] ?? ESTIMATED_CARD_HEIGHT) + gap)
-	}
-	return offsets
-}
-
-export function visibleCardRange(offsets, scrollTop, viewportHeight, overscan = 400) {
-	const count = offsets.length - 1
-	const startAt = Math.max(0, scrollTop - overscan)
-	const endAt = scrollTop + viewportHeight + overscan
-	let start = 0
-	while (start < count && offsets[start + 1] <= startAt) {
-		start++
-	}
-	let end = start
-	while (end < count && offsets[end] < endAt) {
-		end++
-	}
-	return { start, end }
-}
-
 export function cardDropPosition(cards, cardId, addedIndex) {
 	const remaining = cards.filter((card) => card.id !== cardId)
 	return {

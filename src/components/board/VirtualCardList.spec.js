@@ -1,165 +1,421 @@
 /**
+ * @jest-environment jsdom
+ * @jest-environment-options {"customExportConditions":["node","node-addons"]}
+ *
  * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { describe, expect, it, jest } from '@jest/globals'
-import { renderToString } from '@vue/server-renderer'
-import { createSSRApp, h } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals'
+import { mount } from '@vue/test-utils'
+import { h, nextTick, reactive } from 'vue'
+import { smoothDnD } from 'vue3-smooth-dnd'
 import VirtualCardList from './VirtualCardList.vue'
-import { cardOffsets } from '../../helpers/virtualCards.js'
 
-jest.mock('vue3-smooth-dnd', () => {
-	const { h } = jest.requireActual('vue')
-	const wrapper = {
-		render() {
-			return h('div', this.$slots.default?.())
-		},
+const observers = new Set()
+let root
+
+class ResizeObserverMock {
+	constructor(callback) {
+		this.callback = callback
+		this.elements = new Set()
+		observers.add(this)
 	}
-	return { Container: wrapper, Draggable: wrapper }
-})
 
-const cards = Array.from({ length: 300 }, (_, id) => ({ id: id + 1, title: `Card ${id + 1}` }))
+	observe(element) {
+		this.elements.add(element)
+	}
 
-async function renderedIds(state = {}, props = {}) {
-	const component = { extends: VirtualCardList, data: () => state }
-	const html = await renderToString(createSSRApp({
-		render: () => h(component, { cards, ...props }, {
-			default: ({ card }) => h('article', { 'data-mounted-id': card.id }, card.title),
-		}),
-	}))
-	return [...html.matchAll(/data-mounted-id="(\d+)"/g)].map((match) => Number(match[1]))
+	unobserve(element) {
+		this.elements.delete(element)
+	}
+
+	disconnect() {
+		observers.delete(this)
+	}
+
+	flush() {
+		this.callback([...this.elements].map((target) => ({
+			target,
+			contentRect: { height: target.classList.contains('dnd-container') ? 500 : 100, width: 300 },
+			borderBoxSize: [{ blockSize: target.classList.contains('dnd-container') ? 500 : 100, inlineSize: 300 }],
+		})))
+	}
 }
 
-describe('virtual card content', () => {
-	it('unmounts offscreen card slots throughout a full-column scroll', async () => {
-		for (const scrollTop of [0, 1000, 15000, 30000, 50800]) {
-			const ids = await renderedIds({ scrollTop })
-			expect(ids.length).toBeGreaterThan(0)
-			expect(ids.length).toBeLessThanOrEqual(11)
-			if (scrollTop > 1000) {
-				expect(ids).not.toContain(1)
-			}
+async function settle() {
+	for (let pass = 0; pass < 4; pass++) {
+		for (const observer of [...observers]) {
+			observer.flush()
 		}
-		expect(await renderedIds({ scrollTop: 50800 })).toContain(300)
-	})
+		await nextTick()
+		jest.advanceTimersByTime(20)
+		await nextTick()
+	}
+}
 
-	it('uses measured variable heights instead of fixed-height rows', async () => {
-		const ids = await renderedIds({ heights: { 1: 2000 } })
-		expect(ids).toEqual([1])
-	})
+async function renderLists(lists, props = {}) {
+	const state = reactive({ lists, props })
+	const drops = jest.fn()
+	root = mount({
+		render: () => h('div', state.lists.map((cards, stack) => h('section', { 'data-stack': stack }, [
+			h(VirtualCardList, {
+				cards,
+				groupName: 'stack',
+				...state.props,
+				onDrop: (event) => drops(stack, event),
+			}, {
+				default: ({ card }) => h('article', { class: 'card', tabindex: 0 }, [
+					card.title,
+					h('button', { class: 'dragDisabled' }, 'Actions'),
+				]),
+			}),
+		]))),
+	}, { attachTo: document.body })
+	await settle()
+	return { lists: root.findAllComponents(VirtualCardList), state, drops }
+}
 
-	it('retains the selected card so scrolling past it does not remount and auto-scroll it', async () => {
-		const ids = await renderedIds({ scrollTop: 30000 }, { targetCardId: 1 })
-		expect(ids).toContain(1)
-		expect(ids.length).toBeLessThanOrEqual(12)
-	})
+function mouse(target, type, x, y) {
+	target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y }))
+}
 
-	it('keeps a focused editor and the dragged source mounted without growing the range', async () => {
-		const ids = await renderedIds({ scrollTop: 30000, focusedId: 1, draggedId: 300 })
-		expect(ids).toContain(1)
-		expect(ids).toContain(300)
-		expect(ids.length).toBeLessThanOrEqual(13)
+beforeEach(() => {
+	jest.useFakeTimers()
+	global.ResizeObserver = ResizeObserverMock
+	global.OCP = { Accessibility: { disableKeyboardShortcuts: () => false } }
+	HTMLElement.prototype.scrollTo = function({ top }) {
+		this.scrollTop = top
+		this.dispatchEvent(new Event('scroll'))
+	}
+	HTMLElement.prototype.scrollBy = function({ top = 0 }) {
+		this.scrollTo({ top: this.scrollTop + top })
+	}
+	jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function() {
+		return this.classList.contains('dnd-container') ? 500 : this.offsetHeight
 	})
-
-	it('pins the dragged source until drag end and forwards both lifecycle events', () => {
-		const context = { draggedId: null, $emit: jest.fn() }
-		const event = { isSource: true, payload: cards[299] }
-		VirtualCardList.methods.dragStart.call(context, event)
-		expect(context.draggedId).toBe(300)
-		expect(context.$emit).toHaveBeenCalledWith('dragStart', event)
-		VirtualCardList.methods.dragEnd.call(context, event)
-		expect(context.draggedId).toBeNull()
-		expect(context.$emit).toHaveBeenCalledWith('dragEnd', event)
+	jest.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function() {
+		if (this.classList.contains('dnd-container')) {
+			return 500
+		}
+		return parseFloat(this.style.height) || 100
 	})
+	jest.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(300)
+	jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(300)
+	jest.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function() {
+		return parseFloat(this.style.top) || 0
+	})
+	jest.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockReturnValue(0)
+	jest.spyOn(HTMLElement.prototype, 'offsetParent', 'get').mockImplementation(function() {
+		return this.parentElement
+	})
+	jest.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function() {
+		return parseFloat(this.firstElementChild?.style.height) || this.offsetHeight
+	})
+	jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function() {
+		const stack = Number(this.closest('[data-stack]')?.dataset.stack || 0)
+		const left = stack * 320
+		const viewport = this.closest('.dnd-container')
+		let top = 0
+		if (viewport && this !== viewport) {
+			top = (parseFloat(this.closest('[data-card-id]')?.style.top) || 0) - viewport.scrollTop
+		}
+		const height = this.classList.contains('smooth-dnd-container')
+			? Math.max(500, parseFloat(this.style.height) || 0)
+			: this.offsetHeight
+		return { x: left, y: top, top, left, right: left + 300, bottom: top + height, width: 300, height }
+	})
+	jest.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function() {
+		return [this.getBoundingClientRect()]
+	})
+	document.elementFromPoint = (x, y) => {
+		const stack = document.querySelector(`[data-stack="${Math.floor(x / 320)}"]`)
+		const viewport = stack?.querySelector('.dnd-container')
+		if (!viewport || x % 320 > 300 || y < 0 || y > 500) {
+			return document.body
+		}
+		return [...viewport.querySelectorAll('[data-card-id]')].find((element) => {
+			const rect = element.getBoundingClientRect()
+			return y >= rect.top && y < rect.bottom
+		}) ?? viewport.firstElementChild
+	}
 })
 
-describe('offscreen card navigation', () => {
-	it('reveals a target when loaded, but does not jump back to it after reordering', () => {
-		const revealCard = jest.fn()
-		const context = { targetCardId: 300, revealCard }
-		VirtualCardList.watch.targetIndex.call(context, 299, -1)
-		expect(revealCard).toHaveBeenCalledWith(300)
-		revealCard.mockClear()
-		VirtualCardList.watch.targetIndex.call(context, 298, 299)
-		expect(revealCard).not.toHaveBeenCalled()
-	})
-
-	it('scrolls, mounts, and focuses an offscreen keyboard or search target', async () => {
-		const focus = jest.fn()
-		const viewport = { scrollTop: 0, clientHeight: 800 }
-		const context = {
-			cards,
-			offsets: cardOffsets(cards, {}, 12),
-			$refs: { container: { $el: viewport } },
-			elements: new Map(),
-			updateViewport: jest.fn(),
-			$nextTick: async () => {
-				context.elements.set(300, { querySelector: () => ({ focus }) })
-			},
-		}
-		await VirtualCardList.methods.revealCard.call(context, 300, true)
-		expect(viewport.scrollTop).toBe(299 * 172)
-		expect(context.updateViewport).toHaveBeenCalled()
-		expect(focus).toHaveBeenCalled()
-	})
-
-	it('does not scroll when the target already fits in the viewport', async () => {
-		const viewport = { scrollTop: 0, clientHeight: 800 }
-		await VirtualCardList.methods.revealCard.call({
-			cards,
-			offsets: cardOffsets(cards, {}, 12),
-			$refs: { container: { $el: viewport } },
-			updateViewport: jest.fn(),
-			$nextTick: async () => {},
-		}, 2)
-		expect(viewport.scrollTop).toBe(0)
-	})
-
-	it('navigates beyond the mounted range and stops the DOM-only global shortcut', () => {
-		const revealCard = jest.fn()
-		const event = {
-			code: 'ArrowDown',
-			target: {
-				classList: { contains: () => true },
-				closest: () => ({ dataset: { cardId: '25' } }),
-			},
-			preventDefault: jest.fn(),
-			stopPropagation: jest.fn(),
-		}
-		global.OCP = { Accessibility: { disableKeyboardShortcuts: () => false } }
-		try {
-			VirtualCardList.methods.navigate.call({ cards, revealCard }, event)
-			expect(revealCard).toHaveBeenCalledWith(26, true)
-			expect(event.stopPropagation).toHaveBeenCalled()
-		} finally {
-			delete global.OCP
-		}
-	})
+afterEach(() => {
+	root?.unmount()
+	root = null
+	observers.clear()
+	delete global.ResizeObserver
+	delete global.OCP
+	delete HTMLElement.prototype.scrollTo
+	delete HTMLElement.prototype.scrollBy
+	delete document.elementFromPoint
+	jest.restoreAllMocks()
+	jest.clearAllTimers()
+	jest.useRealTimers()
 })
 
-describe('card height observation', () => {
-	it('releases observers when a column is removed', () => {
-		const disconnect = jest.fn()
-		VirtualCardList.beforeUnmount.call({ observer: { disconnect } })
-		expect(disconnect).toHaveBeenCalled()
+describe('virtual card lists', () => {
+	const cards = Array.from({ length: 300 }, (_, id) => ({ id: id + 1, title: `Card ${id + 1}` }))
+
+	it('keeps drag wrappers bounded while scrolling and retains the selected card', async () => {
+		const { lists } = await renderLists([cards], { targetCardId: 1 })
+		const list = lists[0]
+		list.element.scrollTop = 15000
+		await list.trigger('scroll')
+		await settle()
+		expect(list.find('[data-card-id="1"]').exists()).toBe(true)
+		expect(list.findAll('[data-card-id]').length).toBeLessThan(25)
+		expect(list.findAll('.card')).toHaveLength(list.findAll('[data-card-id]').length)
 	})
 
-	it('measures resized cards and ignores removed elements and zero-height observations', () => {
-		const element = { parentElement: { dataset: { cardId: '1' } } }
-		const context = {
-			heights: {},
-			elements: new Map([[1, element]]),
-			updateViewport: jest.fn(),
-		}
-		VirtualCardList.methods.measureCards.call(context, [
-			{ target: element, borderBoxSize: [{ blockSize: 350 }] },
-			{ target: { parentElement: { dataset: { cardId: '2' } } } },
-		])
-		expect(context.heights).toEqual({ 1: 350 })
-		VirtualCardList.methods.measureCards.call(context, [
-			{ target: element, borderBoxSize: [{ blockSize: 0 }] },
-		])
-		expect(context.heights).toEqual({ 1: 350 })
+	it('reveals an off-screen card and navigates beyond the mounted range', async () => {
+		const { lists } = await renderLists([cards])
+		const list = lists[0]
+		await list.vm.revealCard(300, true)
+		await settle()
+		expect(document.activeElement.textContent).toContain('Card 300')
+		expect(list.findAll('[data-card-id]').length).toBeLessThan(25)
+	})
+
+	it('continues tab navigation beyond the mounted range without skipping card controls', async () => {
+		const { lists } = await renderLists([cards])
+		const last = lists[0].findAll('.card').at(-1)
+		const id = Number(last.element.closest('[data-card-id]').dataset.cardId)
+		const withinCard = new KeyboardEvent('keydown', { code: 'Tab', bubbles: true, cancelable: true })
+		last.element.dispatchEvent(withinCard)
+		expect(withinCard.defaultPrevented).toBe(false)
+
+		const nextCard = new KeyboardEvent('keydown', { code: 'Tab', bubbles: true, cancelable: true })
+		last.find('button').element.dispatchEvent(nextCard)
+		await settle()
+		expect(nextCard.defaultPrevented).toBe(true)
+		expect(document.activeElement.closest('[data-card-id]').dataset.cardId).toBe(String(id + 1))
+	})
+
+	it('does not scroll back to a selected card after another card is removed', async () => {
+		const { lists, state } = await renderLists([cards])
+		state.props.targetCardId = 300
+		await nextTick()
+		await settle()
+		jest.advanceTimersByTime(200)
+		await nextTick()
+		lists[0].element.scrollTop = 0
+		await lists[0].trigger('scroll')
+		await settle()
+		expect(lists[0].element.scrollTop).toBe(0)
+		state.lists[0] = cards.slice(1)
+		await settle()
+		expect(lists[0].element.scrollTop).toBe(0)
+	})
+
+	it('moves a card into a scrolled column using the full list position', async () => {
+		const target = Array.from({ length: 300 }, (_, id) => ({ id: id + 301, title: `Card ${id + 301}` }))
+		const { lists, drops } = await renderLists([cards, target])
+		mouse(lists[0].find('[data-card-id="1"] .card').element, 'mousedown', 50, 50)
+		mouse(document, 'mousemove', 60, 50)
+		await settle()
+		lists[1].element.scrollTop = 10000
+		await lists[1].trigger('scroll')
+		await settle()
+		mouse(document, 'mousemove', 370, 150)
+		await settle()
+		expect(lists[1].find('[data-card-id="403"]').element.style.transform).toBe('translateY(100px)')
+		mouse(document, 'mouseup', 370, 150)
+		await settle()
+		expect(drops).toHaveBeenCalledWith(1, expect.objectContaining({
+			payload: expect.objectContaining({ id: 1 }),
+			addedIndex: 102,
+		}))
+	})
+
+	it('shifts cards around the insertion gap and keeps the gap stable under the pointer', async () => {
+		const target = cards.slice(3, 6)
+		const { lists, drops } = await renderLists([cards.slice(0, 3), target])
+		mouse(lists[0].find('[data-card-id="1"] .card').element, 'mousedown', 50, 50)
+		mouse(document, 'mousemove', 60, 50)
+		await settle()
+		mouse(document, 'mousemove', 370, 130)
+		await settle()
+		expect(lists[0].find('[data-card-id="2"]').element.style.transform).toBe('translateY(-100px)')
+		expect(lists[1].find('[data-card-id="4"]').element.style.transform).toBe('')
+		expect(lists[1].find('[data-card-id="5"]').element.style.transform).toBe('translateY(100px)')
+
+		mouse(document, 'mousemove', 370, 150)
+		await settle()
+		expect(lists[1].find('[data-card-id="5"]').element.style.transform).toBe('translateY(100px)')
+
+		mouse(document, 'mousemove', 370, 250)
+		await settle()
+		expect(lists[1].find('[data-card-id="5"]').element.style.transform).toBe('')
+		expect(lists[1].find('[data-card-id="6"]').element.style.transform).toBe('translateY(100px)')
+		mouse(document, 'mouseup', 370, 250)
+		await settle()
+		expect(drops).toHaveBeenCalledWith(1, expect.objectContaining({ addedIndex: 2 }))
+	})
+
+	it('shifts cards down when moving a card upward within the same column', async () => {
+		const { lists, drops } = await renderLists([cards.slice(0, 4)])
+		mouse(lists[0].find('[data-card-id="3"] .card').element, 'mousedown', 50, 250)
+		mouse(document, 'mousemove', 60, 250)
+		await settle()
+		mouse(document, 'mousemove', 50, 25)
+		await settle()
+		expect(lists[0].find('[data-card-id="1"]').element.style.transform).toBe('translateY(100px)')
+		expect(lists[0].find('[data-card-id="2"]').element.style.transform).toBe('translateY(100px)')
+		expect(lists[0].find('[data-card-id="4"]').element.style.transform).toBe('')
+		mouse(document, 'mouseup', 50, 25)
+		await settle()
+		expect(drops).toHaveBeenCalledWith(0, expect.objectContaining({ addedIndex: 0 }))
+	})
+
+	it('does not include the source column bottom padding in the drop gap', async () => {
+		const { lists, drops } = await renderLists([cards.slice(0, 3), cards.slice(3, 6)])
+		const last = lists[0].find('[data-card-id="3"]')
+		last.find('.virtual-card-content').element.style.paddingBottom = '12px'
+		mouse(last.find('.card').element, 'mousedown', 50, 250)
+		mouse(document, 'mousemove', 60, 250)
+		await settle()
+		mouse(document, 'mousemove', 370, 130)
+		await settle()
+		expect(lists[1].find('[data-card-id="5"]').element.style.transform).toBe('translateY(88px)')
+		mouse(document, 'mouseup', 370, 130)
+		await settle()
+		expect(drops).toHaveBeenCalledWith(1, expect.objectContaining({ addedIndex: 1 }))
+	})
+
+	it('keeps space for a drop after the last card in another column', async () => {
+		const { lists, drops } = await renderLists([cards.slice(0, 3), cards.slice(3, 6)])
+		mouse(lists[0].find('[data-card-id="1"] .card').element, 'mousedown', 50, 50)
+		mouse(document, 'mousemove', 60, 50)
+		await settle()
+		mouse(document, 'mousemove', 370, 450)
+		await settle()
+		expect(lists[1].classes()).toContain('dnd-container--expanded')
+		expect(lists[1].element.style.getPropertyValue('--drag-content-height')).toBe('300px')
+		expect(lists[1].element.style.getPropertyValue('--drag-gap-height')).toBe('100px')
+		mouse(document, 'mousemove', 370, 350)
+		await settle()
+		mouse(document, 'mouseup', 370, 350)
+		await settle()
+		expect(drops).toHaveBeenCalledWith(1, expect.objectContaining({ addedIndex: 3 }))
+	})
+
+	it('keeps the dragged source mounted and moves it within a scrolled column', async () => {
+		const { lists, drops } = await renderLists([cards])
+		const list = lists[0]
+		mouse(list.find('[data-card-id="1"] .card').element, 'mousedown', 50, 50)
+		mouse(document, 'mousemove', 60, 50)
+		await settle()
+		list.element.scrollTop = 10000
+		await list.trigger('scroll')
+		await settle()
+		expect(list.find('[data-card-id="1"]').exists()).toBe(true)
+		expect(list.findAll('[data-card-id]').length).toBeLessThan(25)
+		mouse(document, 'mousemove', 50, 150)
+		await settle()
+		mouse(document, 'mouseup', 50, 150)
+		await settle()
+		expect(drops).toHaveBeenCalledWith(0, expect.objectContaining({
+			payload: expect.objectContaining({ id: 1 }),
+			addedIndex: 100,
+		}))
+	})
+
+	it('accepts a card in an empty column', async () => {
+		const { lists, drops } = await renderLists([cards.slice(0, 3), []])
+		mouse(lists[0].find('[data-card-id="1"] .card').element, 'mousedown', 50, 50)
+		mouse(document, 'mousemove', 60, 50)
+		await settle()
+		mouse(document, 'mousemove', 370, 150)
+		await settle()
+		mouse(document, 'mouseup', 370, 150)
+		await settle()
+		expect(drops).toHaveBeenCalledWith(1, expect.objectContaining({
+			payload: expect.objectContaining({ id: 1 }),
+			addedIndex: 0,
+		}))
+	})
+
+	it('uses the correct payload when the source starts in a scrolled column', async () => {
+		const { lists, drops } = await renderLists([cards, []])
+		lists[0].element.scrollTop = 10000
+		await lists[0].trigger('scroll')
+		await settle()
+		mouse(lists[0].find('[data-card-id="102"] .card').element, 'mousedown', 50, 150)
+		mouse(document, 'mousemove', 60, 150)
+		await settle()
+		mouse(document, 'mousemove', 370, 150)
+		await settle()
+		mouse(document, 'mouseup', 370, 150)
+		await settle()
+		expect(drops).toHaveBeenCalledWith(1, expect.objectContaining({
+			payload: expect.objectContaining({ id: 102 }),
+			addedIndex: 0,
+		}))
+	})
+
+	it('does not start a drag from an excluded card control', async () => {
+		const { lists, drops } = await renderLists([cards.slice(0, 3), []], { nonDragAreaSelector: '.dragDisabled' })
+		mouse(lists[0].find('[data-card-id="1"] button').element, 'mousedown', 50, 50)
+		mouse(document, 'mousemove', 370, 150)
+		await settle()
+		mouse(document, 'mouseup', 370, 150)
+		await settle()
+		expect(drops).not.toHaveBeenCalled()
+	})
+
+	it('drops in the column under the pointer even when the drag ghost overlaps another column', async () => {
+		const { lists, drops } = await renderLists([cards.slice(0, 3), []])
+		mouse(lists[0].find('[data-card-id="1"] .card').element, 'mousedown', 10, 50)
+		mouse(document, 'mousemove', 20, 50)
+		await settle()
+		mouse(document, 'mousemove', 290, 150)
+		await settle()
+		mouse(document, 'mouseup', 290, 150)
+		await settle()
+		expect(drops).toHaveBeenCalledTimes(1)
+		expect(drops).toHaveBeenCalledWith(0, expect.objectContaining({
+			payload: expect.objectContaining({ id: 1 }),
+		}))
+	})
+
+	it('does not save a drag canceled outside the columns', async () => {
+		const { lists, drops } = await renderLists([cards.slice(0, 3), []])
+		mouse(lists[0].find('[data-card-id="1"] .card').element, 'mousedown', 50, 50)
+		mouse(document, 'mousemove', 60, 50)
+		await settle()
+		mouse(document, 'mousemove', 900, 150)
+		await settle()
+		mouse(document, 'mouseup', 900, 150)
+		await settle()
+		expect(drops).not.toHaveBeenCalled()
+	})
+
+	it('does not save a canceled drag', async () => {
+		const { lists, drops } = await renderLists([cards.slice(0, 3), []])
+		mouse(lists[0].find('[data-card-id="1"] .card').element, 'mousedown', 50, 50)
+		mouse(document, 'mousemove', 60, 50)
+		await settle()
+		mouse(document, 'mousemove', 370, 150)
+		await settle()
+		smoothDnD.cancelDrag()
+		jest.advanceTimersByTime(500)
+		await settle()
+		expect(drops).not.toHaveBeenCalled()
+	})
+
+	it('cancels a drag when card data changes', async () => {
+		const { lists, state, drops } = await renderLists([cards.slice(0, 3), []])
+		mouse(lists[0].find('[data-card-id="1"] .card').element, 'mousedown', 50, 50)
+		mouse(document, 'mousemove', 60, 50)
+		await settle()
+		state.lists[0] = cards.slice(1, 3)
+		await nextTick()
+		jest.advanceTimersByTime(500)
+		await settle()
+		mouse(document, 'mouseup', 370, 150)
+		await settle()
+		expect(drops).not.toHaveBeenCalled()
 	})
 })

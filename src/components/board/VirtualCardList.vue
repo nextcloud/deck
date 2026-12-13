@@ -4,76 +4,96 @@
 -->
 
 <template>
-	<Container
-		ref="container"
+	<VList
+		ref="list"
 		class="dnd-container"
+		:class="{
+			'dnd-container--dragging': dragging,
+			'dnd-container--drop-empty': overList && !cards.length,
+			'dnd-container--expanded': overList && sourceIndex === -1,
+		}"
+		:style="{ '--drag-gap-height': `${dragHeight}px`, '--drag-content-height': `${dragContentHeight}px` }"
 		v-bind="$attrs"
-		:getChildPayload="(index) => cards[index]"
-		@scroll.passive="updateViewport"
-		@keydown="navigate"
-		@dragStart="dragStart"
-		@dragEnd="dragEnd">
-		<!-- Keep drag targets stable; only their contents are virtualized. -->
-		<Draggable v-for="(card, index) in cards" :key="card.id" :data-card-id="card.id">
-			<div
-				v-if="isMounted(card.id, index)"
-				:ref="(element) => observeCard(card.id, element)"
-				@focusin="focusedId = card.id">
+		:data="cards"
+		:bufferSize="400 + dragHeight"
+		:keepMounted="keptIndexes"
+		:itemProps="itemProps"
+		@scroll="onListChange"
+		@resize="onListChange"
+		@focusin="onFocus"
+		@keydown="navigate">
+		<template #default="{ item: card, index }">
+			<div :key="card.id" class="virtual-card-content" :class="{ 'virtual-card-content--last': index === cards.length - 1 }">
 				<slot :card="card" />
 			</div>
-			<div
-				v-else
-				class="card-placeholder"
-				tabindex="0"
-				:aria-label="card.title"
-				:style="{ height: `${heights[card.id] ?? estimatedHeight}px` }"
-				@focus="revealCard(card.id, true)" />
-		</Draggable>
-	</Container>
+		</template>
+	</VList>
 </template>
 
 <script>
+import { VList } from 'virtua/vue'
 import { markRaw } from 'vue'
-import { Container, Draggable } from 'vue3-smooth-dnd'
-import { cardOffsets, ESTIMATED_CARD_HEIGHT, visibleCardRange } from '../../helpers/virtualCards.js'
+import { smoothDnD } from 'vue3-smooth-dnd'
 
 export default {
 	name: 'VirtualCardList',
-	components: { Container, Draggable },
+	components: { VList },
 	inheritAttrs: false,
 	props: {
 		cards: { type: Array, required: true },
 		targetCardId: { type: Number, default: null },
 		keyboardLocked: { type: Boolean, default: false },
+		groupName: { type: String, default: null },
+		dragHandleSelector: { type: String, default: null },
+		nonDragAreaSelector: { type: String, default: null },
+		shouldAcceptDrop: { type: Function, default: null },
 	},
 
-	emits: ['dragStart', 'dragEnd'],
+	emits: ['dragStart', 'dragEnd', 'drop'],
 
 	data() {
 		return {
-			scrollTop: 0,
-			viewportHeight: 800,
-			gap: 12,
-			heights: {},
-			estimatedHeight: ESTIMATED_CARD_HEIGHT,
 			focusedId: null,
 			draggedId: null,
-			elements: markRaw(new Map()),
-			observer: null,
+			activeDragId: null,
+			dragHeight: 0,
+			dragContentHeight: 0,
+			dragging: false,
+			pointer: null,
+			dropIndex: null,
+			overList: false,
+			released: false,
+			dnd: null,
 		}
 	},
 
 	computed: {
-		offsets() {
-			return cardOffsets(this.cards, this.heights, this.gap)
-		},
-
-		range() {
-			return visibleCardRange(this.offsets, this.scrollTop, this.viewportHeight)
+		keptIndexes() {
+			const ids = [this.focusedId, this.draggedId, this.targetCardId]
+			return this.cards.flatMap((card, index) => ids.includes(card.id) ? [index] : [])
 		},
 
 		targetIndex() {
 			return this.cards.findIndex((card) => card.id === this.targetCardId)
+		},
+
+		sourceIndex() {
+			return this.cards.findIndex((card) => card.id === this.activeDragId)
+		},
+
+		dndOptions() {
+			return {
+				// Sortable indexes are based on the children present when the drag starts.
+				behaviour: 'drop-zone',
+				groupName: this.groupName,
+				dragHandleSelector: this.dragHandleSelector,
+				nonDragAreaSelector: this.nonDragAreaSelector,
+				shouldAcceptDrop: this.shouldAcceptDrop,
+				shouldAnimateDrop: () => false,
+				getChildPayload: this.getChildPayload,
+				onDragStart: this.dragStart,
+				onDragEnd: this.dragEnd,
+			}
 		},
 	},
 
@@ -89,104 +109,100 @@ export default {
 		},
 
 		cards() {
-			this.$nextTick(this.updateViewport)
+			if (this.dragging) {
+				smoothDnD.cancelDrag()
+			}
+		},
+
+		dndOptions(options) {
+			this.dnd?.setOptions(options, false)
 		},
 	},
 
 	mounted() {
-		const container = this.$refs.container.$el
-		const style = getComputedStyle(container)
-		this.gap = parseFloat(style.rowGap) || 0
-		this.observer = markRaw(new ResizeObserver(this.measureCards))
-		this.observer.observe(container)
-		for (const element of this.elements.values()) {
-			this.observer.observe(element)
-		}
-		this.updateViewport()
+		// Virtua owns the direct children that smooth-dnd uses as drag sources.
+		this.dnd = markRaw(smoothDnD(this.$refs.list.$el.firstElementChild, this.dndOptions))
 		this.revealCard(this.targetCardId)
 	},
 
 	beforeUnmount() {
-		this.observer?.disconnect()
+		this.stopTracking()
+		this.dnd?.dispose()
 	},
 
 	methods: {
-		isMounted(id, index) {
-			return (index >= this.range.start && index < this.range.end)
-				|| id === this.focusedId || id === this.draggedId || id === this.targetCardId
-		},
-
-		updateViewport() {
-			const element = this.$refs.container?.$el
-			if (!element) {
-				return
-			}
-			this.scrollTop = element.scrollTop
-			this.viewportHeight = element.clientHeight
-		},
-
-		observeCard(id, element) {
-			const previous = this.elements.get(id)
-			if (previous === element) {
-				return
-			}
-			if (previous) {
-				this.observer?.unobserve(previous)
-				this.elements.delete(id)
-			}
-			if (element) {
-				this.elements.set(id, element)
-				this.observer?.observe(element)
-			}
-		},
-
-		measureCards(entries) {
-			for (const entry of entries) {
-				const id = Number(entry.target.parentElement?.dataset.cardId)
-				if (this.elements.get(id) !== entry.target) {
-					continue
-				}
-				const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.target.getBoundingClientRect().height
-				if (height > 0) {
-					this.heights[id] = height
+		itemProps({ item, index }) {
+			let shift = 0
+			if (this.dragging && index !== this.sourceIndex) {
+				const afterSource = this.sourceIndex !== -1 && index > this.sourceIndex
+				const visibleIndex = index - (afterSource ? 1 : 0)
+				shift = afterSource ? -this.sourceSize() : 0
+				if (this.overList && this.dropIndex !== null && visibleIndex >= this.dropIndex) {
+					shift += this.dragHeight
 				}
 			}
-			this.updateViewport()
+			return {
+				class: {
+					'smooth-dnd-draggable-wrapper': true,
+					'virtual-card': true,
+				},
+
+				style: { transform: shift ? `translateY(${shift}px)` : undefined },
+				'data-card-id': item.id,
+			}
+		},
+
+		getChildPayload(index) {
+			const id = Number(this.$refs.list.$el.firstElementChild.children[index]?.dataset.cardId)
+			return this.cards.find((card) => card.id === id)
+		},
+
+		onFocus(event) {
+			const id = event.target.closest('[data-card-id]')?.dataset.cardId
+			this.focusedId = id ? Number(id) : null
 		},
 
 		async revealCard(id, focus = false) {
 			const index = this.cards.findIndex((card) => card.id === id)
-			if (index === -1) {
+			if (index === -1 || !this.$refs.list) {
 				return
 			}
-			const container = this.$refs.container?.$el
-			if (!container) {
-				return
-			}
-			const top = this.offsets[index]
-			const bottom = this.offsets[index + 1]
-			if (top < container.scrollTop || bottom > container.scrollTop + container.clientHeight) {
-				container.scrollTop = top
-			}
-			this.updateViewport()
-			await this.$nextTick()
+			await this.$refs.list.scrollToIndex(index, { align: 'nearest' })
 			if (focus) {
-				this.elements.get(id)?.querySelector('.card')?.focus()
+				this.focusedId = id
+				await this.$nextTick()
+				this.$refs.list.$el.querySelector(`[data-card-id="${id}"] .card`)?.focus()
 			}
 		},
 
 		navigate(event) {
-			if (this.keyboardLocked || OCP.Accessibility.disableKeyboardShortcuts()
-				|| event.shiftKey || event.ctrlKey || event.altKey || event.metaKey
-				|| !['ArrowUp', 'ArrowDown'].includes(event.code)
-				|| !event.target.classList.contains('card')) {
+			const isTab = event.code === 'Tab'
+			if (event.ctrlKey || event.altKey || event.metaKey
+				|| !['ArrowUp', 'ArrowDown', 'Tab'].includes(event.code)
+				|| (!isTab && (this.keyboardLocked || OCP.Accessibility.disableKeyboardShortcuts()
+					|| event.shiftKey || !event.target.classList.contains('card')))) {
 				return
+			}
+			const wrapper = event.target.closest('[data-card-id]')
+			if (!wrapper) {
+				return
+			}
+			const id = Number(wrapper.dataset.cardId)
+			const index = this.cards.findIndex((card) => card.id === id)
+			const forward = event.code === 'ArrowDown' || (isTab && !event.shiftKey)
+			const next = this.cards[index + (forward ? 1 : -1)]
+			if (isTab) {
+				if (!next || this.$refs.list.$el.querySelector(`[data-card-id="${next.id}"]`)) {
+					return
+				}
+				const controls = [...wrapper.querySelectorAll('a[href], button, input, textarea, select, [tabindex], [contenteditable="true"]')]
+					.filter((element) => element.tabIndex >= 0 && !element.disabled && element.getClientRects().length)
+				if (event.target !== controls.at(event.shiftKey ? 0 : -1)) {
+					return
+				}
 			}
 			event.preventDefault()
 			event.stopPropagation()
-			const id = Number(event.target.closest('[data-card-id]').dataset.cardId)
-			const index = this.cards.findIndex((card) => card.id === id)
-			const next = this.cards[index + (event.code === 'ArrowDown' ? 1 : -1)]
 			if (next) {
 				this.revealCard(next.id, true)
 			}
@@ -194,19 +210,178 @@ export default {
 
 		dragStart(event) {
 			this.draggedId = event.isSource ? event.payload.id : null
+			this.dragging = event.willAcceptDrop
+			this.activeDragId = this.dragging ? event.payload.id : null
+			const source = this.dragging ? document.querySelector(`.dnd-container [data-card-id="${event.payload.id}"]`) : null
+			const lastContent = source?.querySelector('.virtual-card-content--last')
+			const bottomPadding = lastContent ? parseFloat(getComputedStyle(lastContent).paddingBottom) || 0 : 0
+			this.dragHeight = Math.max(0, (source?.getBoundingClientRect().height ?? 0) - bottomPadding)
+			this.dragContentHeight = 0
+			this.pointer = null
+			this.dropIndex = event.isSource ? this.sourceIndex : null
+			this.overList = event.isSource && this.dragging
+			this.released = false
+			if (this.dragging) {
+				window.addEventListener('mousemove', this.trackDrag)
+				window.addEventListener('touchmove', this.trackDrag, { passive: true })
+				window.addEventListener('mouseup', this.trackRelease, true)
+				window.addEventListener('touchend', this.trackRelease, true)
+			}
 			this.$emit('dragStart', event)
 		},
 
+		trackDrag(event) {
+			const pointer = event.touches?.[0] ?? event
+			this.pointer = { x: pointer.clientX, y: pointer.clientY }
+			this.updateDropIndex()
+		},
+
+		trackRelease(event) {
+			const pointer = event.changedTouches?.[0] ?? event
+			this.pointer = { x: pointer.clientX, y: pointer.clientY }
+			this.released = true
+			this.updateDropIndex()
+		},
+
+		onListChange() {
+			if (this.dragging && this.pointer) {
+				this.updateDropIndex()
+			}
+		},
+
+		updateDropIndex() {
+			const list = this.$refs.list
+			const rect = list.$el.getBoundingClientRect()
+			const wasOverList = this.overList
+			this.overList = this.pointer.x >= rect.left && this.pointer.x <= rect.right
+				&& this.pointer.y >= rect.top && this.pointer.y <= rect.bottom
+				&& list.$el.contains(document.elementFromPoint(this.pointer.x, this.pointer.y))
+			if (!this.overList) {
+				this.dropIndex = null
+				return
+			}
+			const last = this.cards.length - 1
+			this.dragContentHeight = last < 0 ? 0 : list.getItemOffset(last) + list.getItemSize(last)
+			const count = this.cards.length - (this.sourceIndex === -1 ? 0 : 1)
+			if (!count) {
+				this.dropIndex = 0
+				return
+			}
+			let offset = this.pointer.y - rect.top + list.scrollOffset
+			// Map the visible gap and hidden source back to virtua's original offsets.
+			if (wasOverList && this.dropIndex !== null) {
+				const gapStart = this.dropOffset(this.dropIndex)
+				if (offset >= gapStart && offset < gapStart + this.dragHeight) {
+					return
+				}
+				if (offset >= gapStart + this.dragHeight) {
+					offset -= this.dragHeight
+				}
+			}
+			if (this.sourceIndex !== -1 && offset >= list.getItemOffset(this.sourceIndex)) {
+				offset += this.sourceSize()
+			}
+			const index = list.findItemIndex(offset)
+			const after = offset >= list.getItemOffset(index) + list.getItemSize(index) / 2 ? 1 : 0
+			this.dropIndex = Math.max(0, Math.min(count, index + after - (this.sourceIndex !== -1 && index > this.sourceIndex ? 1 : 0)))
+		},
+
+		sourceSize() {
+			return this.sourceIndex === -1 ? 0 : this.$refs.list.getItemSize(this.sourceIndex)
+		},
+
+		dropOffset(index) {
+			const list = this.$refs.list
+			const sourceSize = this.sourceSize()
+			const remaining = this.cards.length - (this.sourceIndex === -1 ? 0 : 1)
+			if (index === remaining) {
+				const last = this.cards.length - 1
+				return list.getItemOffset(last) + list.getItemSize(last) - sourceSize
+			}
+			const originalIndex = index + (this.sourceIndex !== -1 && index >= this.sourceIndex ? 1 : 0)
+			return list.getItemOffset(originalIndex) - (originalIndex > this.sourceIndex && this.sourceIndex !== -1 ? sourceSize : 0)
+		},
+
 		dragEnd(event) {
+			this.stopTracking()
+			if (this.dragging && event.willAcceptDrop && this.released && this.overList && this.dropIndex !== null) {
+				const addedIndex = this.dropIndex
+				// Finish smooth-dnd's DOM cleanup before updating the card store.
+				this.$nextTick(() => this.$emit('drop', { payload: event.payload, addedIndex }))
+			}
 			this.draggedId = null
+			this.activeDragId = null
+			this.dragHeight = 0
+			this.dragContentHeight = 0
+			this.dragging = false
+			this.overList = false
+			this.pointer = null
+			this.dropIndex = null
+			this.released = false
 			this.$emit('dragEnd', event)
+		},
+
+		stopTracking() {
+			window.removeEventListener('mousemove', this.trackDrag)
+			window.removeEventListener('touchmove', this.trackDrag)
+			window.removeEventListener('mouseup', this.trackRelease, true)
+			window.removeEventListener('touchend', this.trackRelease, true)
 		},
 	},
 }
 </script>
 
-<style scoped>
-.card-placeholder {
+<style lang="scss" scoped>
+@use '../../css/variables.scss' as *;
+
+.dnd-container {
+	margin: 0 calc(#{$stack-gap} * -1);
+	scrollbar-gutter: stable;
+	width: calc(100% + #{$stack-gap} + #{$stack-gap}) !important;
+}
+
+.dnd-container--drop-empty {
+	outline: 2px solid var(--color-primary-element);
+	outline-offset: -2px;
+}
+
+.dnd-container :deep(.smooth-dnd-container.vertical) {
+	min-height: 100%;
+}
+
+.dnd-container--dragging :deep(.smooth-dnd-container.vertical) {
+	pointer-events: auto !important;
+}
+
+.dnd-container--expanded :deep(.smooth-dnd-container.vertical::after) {
+	position: absolute;
+	top: var(--drag-content-height);
+	width: 1px;
+	height: var(--drag-gap-height);
+	content: '';
 	pointer-events: none;
+}
+
+.dnd-container :deep(.virtual-card) {
+	box-sizing: border-box;
+	overflow: visible;
+}
+
+.dnd-container--dragging :deep(.virtual-card) {
+	transition: transform 200ms ease;
+}
+
+.virtual-card-content {
+	padding: $stack-gap $stack-gap 0;
+}
+
+.virtual-card-content--last {
+	padding-bottom: $stack-gap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.dnd-container--dragging :deep(.virtual-card) {
+		transition: none;
+	}
 }
 </style>
