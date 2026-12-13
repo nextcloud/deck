@@ -49,6 +49,10 @@
 				<NcFormBoxSwitch
 					v-model="federationEnabled"
 					:label="t('deck', 'Enable federation')" />
+				<NcFormBoxSwitch
+					v-model="cardIdBadgeDefault"
+					:label="t('deck', 'Show card ID by default')"
+					:description="t('deck', 'For users who have not changed the setting themselves')" />
 			</NcFormBox>
 		</NcAppSettingsSection>
 
@@ -154,6 +158,16 @@ export default {
 
 			set(newValue) {
 				useSettingsStore().setConfig({ cardIdBadge: newValue })
+			},
+		},
+
+		cardIdBadgeDefault: {
+			get() {
+				return useSettingsStore().configByKey('cardIdBadgeDefault')
+			},
+
+			set(newValue) {
+				useSettingsStore().setConfig({ cardIdBadgeDefault: newValue })
 			},
 		},
 

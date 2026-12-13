@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\Deck\Service;
 
+use OCA\Deck\NoPermissionException;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\IConfig;
 use OCP\IGroupManager;
@@ -88,5 +89,33 @@ class ConfigServiceTest extends TestCase {
 			->willReturn('');
 
 		$this->assertFalse($this->service->isCardIdBadgeEnabled());
+	}
+
+	public function testAdminSetsCardIdBadgeDefault(): void {
+		$this->config->expects($this->once())
+			->method('setAppValue')
+			->with('deck', 'cardIdBadge', 'no');
+		$this->eventDispatcher->expects($this->never())->method('dispatchTyped');
+
+		$this->assertFalse($this->service->set('cardIdBadgeDefault', false));
+	}
+
+	public function testAdminReadsCardIdBadgeDefault(): void {
+		$this->config->method('getAppValue')
+			->with('deck', 'cardIdBadge', 'yes')
+			->willReturn('no');
+
+		$this->assertFalse($this->service->get('cardIdBadgeDefault'));
+	}
+
+	public function testNonAdminCannotSetCardIdBadgeDefault(): void {
+		$groupManager = $this->createMock(IGroupManager::class);
+		$groupManager->method('isAdmin')->willReturn(false);
+		$service = new ConfigService($this->config, $groupManager, $this->eventDispatcher);
+		self::invokePrivate($service, 'userId', ['alice']);
+		$this->config->expects($this->never())->method('setAppValue');
+
+		$this->expectException(NoPermissionException::class);
+		$service->set('cardIdBadgeDefault', true);
 	}
 }
