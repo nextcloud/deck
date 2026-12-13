@@ -25,7 +25,7 @@
 			<NcFormBox>
 				<NcFormBoxSwitch
 					v-model="cardIdBadge"
-					:label="t('deck', 'Show card ID badge')" />
+					:label="t('deck', 'Show card ID')" />
 				<NcFormBoxSwitch
 					v-model="configCalendar"
 					:label="t('deck', 'Show boards in calendar/tasks')" />
