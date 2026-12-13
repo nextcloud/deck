@@ -16,6 +16,7 @@ use PHPUnit\Framework\MockObject\MockObject;
 use Test\TestCase;
 
 class ConfigServiceTest extends TestCase {
+	private IConfig&MockObject $config;
 	private IGroupManager&MockObject $groupManager;
 	private IEventDispatcher&MockObject $eventDispatcher;
 	private ConfigService $service;
@@ -23,10 +24,11 @@ class ConfigServiceTest extends TestCase {
 	public function setUp(): void {
 		parent::setUp();
 
+		$this->config = $this->createMock(IConfig::class);
 		$this->groupManager = $this->createMock(IGroupManager::class);
 		$this->eventDispatcher = $this->createMock(IEventDispatcher::class);
 		$this->service = new ConfigService(
-			$this->createMock(IConfig::class),
+			$this->config,
 			$this->groupManager,
 			$this->eventDispatcher,
 		);
@@ -56,5 +58,35 @@ class ConfigServiceTest extends TestCase {
 		$this->eventDispatcher->expects($this->never())->method('dispatchTyped');
 
 		$this->service->set('calendar', true);
+	}
+
+	public static function dataCardIdBadgeDefault(): array {
+		return [
+			'no admin default' => [null, false],
+			'admin default on' => ['yes', true],
+			'admin default off' => ['no', false],
+		];
+	}
+
+	/** @dataProvider dataCardIdBadgeDefault */
+	public function testCardIdBadgeFollowsAdminDefault(?string $appValue, bool $expected): void {
+		$this->config->method('getAppValue')
+			->with('deck', 'cardIdBadge', $this->anything())
+			->willReturnCallback(fn (string $app, string $key, string $default): string => $appValue ?? $default);
+		$this->config->method('getUserValue')
+			->with('admin', 'deck', 'cardIdBadge', $this->anything())
+			->willReturnCallback(fn (string $user, string $app, string $key, mixed $default): mixed => $default);
+
+		$this->assertSame($expected, $this->service->isCardIdBadgeEnabled());
+		$this->assertSame($expected, $this->service->get('cardIdBadge'));
+	}
+
+	public function testCardIdBadgeUserChoiceWinsOverAdminDefault(): void {
+		$this->config->method('getAppValue')->willReturn('yes');
+		$this->config->method('getUserValue')
+			->with('admin', 'deck', 'cardIdBadge', true)
+			->willReturn('');
+
+		$this->assertFalse($this->service->isCardIdBadgeEnabled());
 	}
 }

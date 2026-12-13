@@ -91,10 +91,7 @@ class ConfigService {
 				}
 				return (bool)$this->config->getUserValue($this->getUserId(), Application::APP_ID, 'cardDetailsInModal', true);
 			case 'cardIdBadge':
-				if ($this->getUserId() === null) {
-					return false;
-				}
-				return (bool)$this->config->getUserValue($this->getUserId(), Application::APP_ID, 'cardIdBadge', false);
+				return $this->isCardIdBadgeEnabled();
 		}
 		return false;
 	}
@@ -133,8 +130,9 @@ class ConfigService {
 		if ($userId === null) {
 			return false;
 		}
-		$appConfigState = $this->config->getAppValue(Application::APP_ID, 'cardIdBadge', 'yes') === 'no';
-		$defaultState = (bool)$this->config->getUserValue($userId, Application::APP_ID, 'cardIdBadge', $appConfigState);
+		// Admins can set the default for users who have not chosen yet:
+		// occ config:app:set deck cardIdBadge --value=yes|no
+		$defaultState = $this->config->getAppValue(Application::APP_ID, 'cardIdBadge', 'no') === 'yes';
 
 		return (bool)$this->config->getUserValue($userId, Application::APP_ID, 'cardIdBadge', $defaultState);
 	}
