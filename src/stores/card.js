@@ -382,8 +382,14 @@ export const useCardStore = defineStore('card', {
 		},
 		async updateCardDesc(card) {
 			const stack = useStackStore().stackById(card.stackId)
-			const updatedCard = await apiClient.updateCard(card, stack.boardId)
+			const updatedCard = await apiClient.updateCardDescription(card, stack.boardId)
 			this.updateCardProperty({ property: 'description', card: updatedCard })
+		},
+		setCardDescription({ cardId, description }) {
+			const existingCard = this.cards.find((card) => card.id === cardId)
+			if (existingCard) {
+				existingCard.description = description
+			}
 		},
 		async updateCardDue(card) {
 			const stack = useStackStore().stackById(card.stackId)

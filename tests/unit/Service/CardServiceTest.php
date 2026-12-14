@@ -494,6 +494,32 @@ class CardServiceTest extends TestCase {
 		$this->assertSame('ff0000', $actual->getColor());
 	}
 
+	public function testUpdateKeepsDescriptionWhenOmitted() {
+		$card = Card::fromParams([
+			'title' => 'Card title',
+			'archived' => 'false',
+			'stackId' => 234,
+		]);
+		$card->setDescription('Saved by Text');
+		$stack = Stack::fromParams([
+			'id' => 234,
+			'boardId' => 1337,
+		]);
+		$this->cardMapper->expects($this->once())->method('find')->willReturn($card);
+		$this->cardMapper->expects($this->once())->method('update')->willReturnCallback(function ($c) {
+			$c->setId(1);
+			return $c;
+		});
+		$this->stackMapper->expects($this->once())
+			->method('find')
+			->with(234)
+			->willReturn($stack);
+		$actual = $this->cardService->update(123, 'newtitle', 234, 'text', 'admin', null, 999);
+		$this->assertSame('newtitle', $actual->getTitle());
+		$this->assertSame('Saved by Text', $actual->getDescription());
+		$this->assertNull($actual->getDescriptionPrev());
+	}
+
 	public function testUpdateClearsColorWhenNullProvided() {
 		$card = Card::fromParams([
 			'title' => 'Card title',

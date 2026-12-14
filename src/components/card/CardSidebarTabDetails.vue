@@ -48,8 +48,7 @@
 			:key="card.id"
 			:card="card"
 			:canEdit="canEdit"
-			showAttachments
-			@change="descriptionChanged" />
+			showAttachments />
 	</div>
 </template>
 
@@ -141,13 +140,6 @@ export default {
 			assignDependentCardInStore: 'assignDependentCard',
 			removeDependentCardInStore: 'removeDependentCard',
 		}),
-
-		async descriptionChanged(newDesc) {
-			if (newDesc === this.copiedCard.description) {
-				return
-			}
-			this.copiedCard.description = newDesc
-		},
 
 		async initialize() {
 			if (!this.card) {
