@@ -23,6 +23,10 @@
 				<span> ⸱ </span>
 				<NcUserBubble :user="cardOwner.uid" :displayName="cardOwner.displayName" />
 			</template>
+			<template v-if="!boardStore.currentBoard.externalId">
+				<span> ⸱ </span>
+				<CardWatchers :card="currentCard" />
+			</template>
 		</template>
 		<template #secondary-actions>
 			<NcActionButton v-if="cardDetailsInModal && settingsStore.isFullApp" icon="icon-menu-sidebar" @click.stop="closeModal()">
@@ -104,6 +108,7 @@ import CardSidebarTabActivity from './CardSidebarTabActivity.vue'
 import CardSidebarTabAttachments from './CardSidebarTabAttachments.vue'
 import CardSidebarTabComments from './CardSidebarTabComments.vue'
 import CardSidebarTabDetails from './CardSidebarTabDetails.vue'
+import CardWatchers from './CardWatchers.vue'
 import { useBoardStore } from '../../stores/board.js'
 import { useCardStore } from '../../stores/card.js'
 import { useSettingsStore } from '../../stores/settings.js'

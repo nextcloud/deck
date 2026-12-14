@@ -360,6 +360,20 @@ export const useCardStore = defineStore('card', {
 			const user = await apiClient.removeUser(card.id, assignee.userId, assignee.type, boardId)
 			this.removeUserFromCardInStore(user)
 		},
+		setCardWatchersInStore({ cardId, watchers }) {
+			const card = this.cards.find((_card) => _card.id === cardId)
+			if (card) {
+				card.watchers = watchers
+			}
+		},
+		async addCardWatcher({ card, userId }) {
+			const watchers = await apiClient.addWatcher(card.id, userId)
+			this.setCardWatchersInStore({ cardId: card.id, watchers })
+		},
+		async removeCardWatcher({ card, userId }) {
+			const watchers = await apiClient.removeWatcher(card.id, userId)
+			this.setCardWatchersInStore({ cardId: card.id, watchers })
+		},
 		async addLabel(data) {
 			data.boardId = useBoardStore().currentBoard.id
 			await apiClient.assignLabelToCard(data)
