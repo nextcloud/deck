@@ -149,6 +149,38 @@ class CardApiControllerTest extends \Test\TestCase {
 		$this->assertEquals($expected, $actual);
 	}
 
+	public function testReorderMovesCardToStackFromBody(): void {
+		$this->request->method('getParam')
+			->willReturnMap([
+				['cardId', null, '1'],
+				['currentStackId', null, '2'],
+			]);
+
+		$this->cardService->expects($this->once())
+			->method('reorder')
+			->with(1, 3, 999)
+			->willReturn([]);
+
+		$actual = $this->controller->reorder(999, 3);
+		$this->assertEquals(new DataResponse([], HTTP::STATUS_OK), $actual);
+	}
+
+	public function testReorderWithoutStackIdUsesStackFromUrl(): void {
+		$this->request->method('getParam')
+			->willReturnMap([
+				['cardId', null, '1'],
+				['currentStackId', null, '2'],
+			]);
+
+		$this->cardService->expects($this->once())
+			->method('reorder')
+			->with(1, 2, 0)
+			->willReturn([]);
+
+		$actual = $this->controller->reorder(0);
+		$this->assertEquals(new DataResponse([], HTTP::STATUS_OK), $actual);
+	}
+
 	public function testDelete() {
 		$card = new Card();
 		$card->setId($this->cardExample['id']);
