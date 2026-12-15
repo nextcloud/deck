@@ -10,6 +10,7 @@ namespace OCA\Deck\Cron;
 use OCA\Deck\AuditLog\Operation;
 use OCA\Deck\Db\AttachmentMapper;
 use OCA\Deck\Db\BoardMapper;
+use OCA\Deck\Db\CalendarSyncStore;
 use OCA\Deck\Db\CardMapper;
 use OCA\Deck\Db\StackMapper;
 use OCA\Deck\InvalidAttachmentType;
@@ -47,6 +48,7 @@ class DeleteCron extends TimedJob {
 		StackMapper $stackMapper,
 		DeckShareProvider $deckShareProvider,
 		private readonly IEventDispatcher $eventDispatcher,
+		private readonly CalendarSyncStore $calendarSyncStore,
 	) {
 		parent::__construct($time);
 		$this->boardMapper = $boardMapper;
@@ -108,5 +110,7 @@ class DeleteCron extends TimedJob {
 		foreach ($stacks as $stack) {
 			$this->stackMapper->delete($stack);
 		}
+
+		$this->calendarSyncStore->deleteExpired();
 	}
 }
