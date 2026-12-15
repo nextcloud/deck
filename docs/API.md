@@ -825,22 +825,22 @@ The request can fail with a bad request response for the following reasons:
 
 ##### 200 Success
 
-### PUT /boards/{boardId}/stacks/{stackId}/cards/{cardId}/reorder - Change the sorting order of a card
+### PUT /boards/{boardId}/stacks/{stackId}/cards/{cardId}/reorder - Change the sorting order of a card or move it to another stack
 
 #### Request parameters
 
-| Parameter | Type    | Description                             |
-| --------- | ------- | --------------------------------------- |
-| boardId   | Integer | The id of the board the card belongs to |
-| stackId   | Integer | The id of the stack the card belongs to |
-| cardId    | Integer | The id of the card                      |
+| Parameter | Type    | Description                                                                                    |
+| --------- | ------- | ---------------------------------------------------------------------------------------------- |
+| boardId   | Integer | The id of the board the card belongs to                                                        |
+| stackId   | Integer | The id of the stack the card belongs to, used as the target stack if the request data has none |
+| cardId    | Integer | The id of the card                                                                             |
 
 #### Request data
 
-| Parameter | Type    | Description                                                 |
-| --------- | ------- | ----------------------------------------------------------- |
-| order     | Integer | The position in the stack where the card should be moved to |
-| stackId   | Integer | The id of the stack where the card should be moved to       |
+| Parameter | Type    | Description                                                                                            |
+| --------- | ------- | ------------------------------------------------------------------------------------------------------ |
+| order     | Integer | The position in the stack where the card should be moved to                                            |
+| stackId   | Integer | _(optional)_ The id of the stack where the card should be moved to, defaults to the stackId of the URL |
 
 
 #### Response

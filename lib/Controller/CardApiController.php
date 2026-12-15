@@ -195,12 +195,13 @@ class CardApiController extends ApiController {
 	}
 
 	/**
-	 * Reorder cards
+	 * Reorder cards, or move a card to the stack given as stackId
 	 */
 	#[NoAdminRequired]
 	#[CORS]
 	#[NoCSRFRequired]
-	public function reorder(int $stackId, int $order): DataResponse {
+	public function reorder(int $order, ?int $stackId = null): DataResponse {
+		$stackId ??= (int)$this->request->getParam('currentStackId');
 		$card = $this->cardService->reorder((int)$this->request->getParam('cardId'), $stackId, $order);
 		return new DataResponse($card, HTTP::STATUS_OK);
 	}
