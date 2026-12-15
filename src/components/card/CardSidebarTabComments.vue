@@ -17,7 +17,7 @@
 			:reply="true"
 			:preview="true"
 			@cancel="cancelReply" />
-		<CommentForm v-model="newComment" @submit="createComment($event)" />
+		<CommentForm ref="commentForm" v-model="newComment" @submit="createComment($event)" />
 
 		<ul v-if="commentStore.getCommentsForCard(card.id).length > 0" id="commentsFeed">
 			<CommentItem
@@ -100,6 +100,14 @@ export default {
 			handler() {
 				this.loadComments()
 			},
+		},
+
+		'commentStore.replyTo'(replyTo) {
+			if (replyTo) {
+				this.$nextTick(() => {
+					this.$refs.commentForm?.focus()
+				})
+			}
 		},
 	},
 
