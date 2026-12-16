@@ -220,6 +220,8 @@ export default {
 					context: { type: 'deck_card', id: this.card.id },
 					el: this.$refs.editor,
 					readOnly: !this.canEdit,
+					// The editor loads asynchronously and would otherwise steal focus from the card details
+					autofocus: false,
 				})
 				return
 			}
