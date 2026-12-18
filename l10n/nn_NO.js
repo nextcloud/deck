@@ -10,6 +10,7 @@ OC.L10N.register(
     "File" : "Fil",
     "Cancel" : "Avbryt",
     "Clear search" : "Tøm søk",
+    "Open" : "Ope",
     "Completed" : "Fullført",
     "Details" : "Detaljar",
     "General" : "Generelt",
