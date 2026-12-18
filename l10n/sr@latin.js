@@ -19,6 +19,7 @@ OC.L10N.register(
     "Move card" : "Premesti karticu",
     "Cancel" : "Otkaži",
     "Add card" : "Dodaj karticu",
+    "Open" : "Otvoren",
     "Completed" : "Završeno",
     "Details" : "Detalji",
     "Appearance" : "Izgled",
