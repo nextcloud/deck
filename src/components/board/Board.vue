@@ -77,7 +77,11 @@
 						data-click-closes-sidebar="true"
 						data-dragscroll-enabled
 						class="stack-draggable-wrapper">
-						<Stack :stack="stack" :dragging="draggingStack" data-click-closes-sidebar="true" />
+						<Stack
+							:stack="stack"
+							:dragging="draggingStack"
+							:targetCardId="activeCardId"
+							data-click-closes-sidebar="true" />
 					</Draggable>
 				</Container>
 			</div>
@@ -174,6 +178,13 @@ export default {
 		...mapState(useSettingsStore, ['isFullApp']),
 		stacks() {
 			return this.board?.id ? this.stacksByBoard(this.board.id) : []
+		},
+
+		activeCardId() {
+			if (this.localModal) {
+				return this.localModal
+			}
+			return this.isFullApp ? Number(this.$route?.params?.cardId) || null : null
 		},
 
 		searchHint() {
@@ -399,24 +410,6 @@ export default {
 				display: flex;
 				flex-direction: column;
 				position: relative;
-
-				.smooth-dnd-container.vertical {
-					display: flex;
-					flex-direction: column;
-					gap: $stack-gap;
-					padding: $stack-gap;
-					margin: 0 calc(#{$stack-gap} * -1);
-					overflow-y: auto;
-					scrollbar-gutter: stable;
-				}
-
-				.smooth-dnd-container.vertical > .smooth-dnd-draggable-wrapper {
-					overflow: initial;
-				}
-
-				.smooth-dnd-container.vertical .smooth-dnd-draggable-wrapper {
-					height: auto;
-				}
 			}
 		}
 	}

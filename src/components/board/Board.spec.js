@@ -62,6 +62,36 @@ beforeEach(() => {
 	createSession.mockReturnValue({ close: jest.fn().mockResolvedValue() })
 })
 
+describe('virtualized card navigation targets', () => {
+	it('reveals a routed card in the full app and public board', () => {
+		expect(Board.computed.activeCardId.call({
+			isFullApp: true,
+			localModal: null,
+			$route: { params: { cardId: '900' } },
+		})).toBe(900)
+	})
+
+	it('reveals a modal card in an embedded board without accessing a router', () => {
+		expect(Board.computed.activeCardId.call({
+			isFullApp: false,
+			localModal: 900,
+			get $route() {
+				throw new Error('Embedded boards do not have a router')
+			},
+		})).toBe(900)
+	})
+
+	it('does not require a router when no card is selected in an embedded board', () => {
+		expect(Board.computed.activeCardId.call({
+			isFullApp: false,
+			localModal: null,
+			get $route() {
+				throw new Error('Embedded boards do not have a router')
+			},
+		})).toBeNull()
+	})
+})
+
 describe('board widget lifecycle', () => {
 	it('closes the session and removes listeners on unmount', async () => {
 		const board = context()

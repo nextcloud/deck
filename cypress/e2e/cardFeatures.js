@@ -254,6 +254,23 @@ describe('Card', function() {
 			cy.get('.app-sidebar-header__mainname').contains('Hello world')
 		})
 
+		it('Opens a card while its list is scrolling', () => {
+			const scrollBoard = sampleBoard('Scrollable cards')
+			scrollBoard.stacks[0].cards = Array.from({ length: 25 }, (_, index) => ({
+				title: `Scrollable card ${index}`,
+			}))
+			cy.createExampleBoard({ user, board: scrollBoard }).then((board) => {
+				cy.visit(`/apps/deck/#/board/${board.id}`)
+			})
+
+			cy.get('.board .stack .dnd-container').first().scrollTo('bottom')
+			cy.contains('.card', 'Scrollable card 24')
+				.should('be.visible')
+				.should('have.css', 'pointer-events', 'auto')
+				.click()
+			cy.get('.modal__card').should('be.visible')
+		})
+
 		it('Attachment from files app', () => {
 			cy.get('.card:contains("Hello world")').should('be.visible').click()
 			cy.get('.modal__card').should('be.visible')
