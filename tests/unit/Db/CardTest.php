@@ -67,6 +67,16 @@ class CardTest extends TestCase {
 		$this->assertEquals($state, (new CardDetails($card))->jsonSerialize()['overdue']);
 	}
 
+	/**
+	 * @dataProvider dataDuedate
+	 */
+	public function testDuedateOfDoneCard(DateTime $duedate) {
+		$card = $this->createCard();
+		$card->setDuedate($duedate->format('Y-m-d H:i:s'));
+		$card->setDone(new DateTime());
+		$this->assertEquals(Card::DUEDATE_FUTURE, (new CardDetails($card))->jsonSerialize()['overdue']);
+	}
+
 	public function testStartdate() {
 		$card = $this->createCard();
 		$startdate = new DateTime('2026-03-01 09:00:00');
