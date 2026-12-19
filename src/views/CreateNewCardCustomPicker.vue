@@ -28,7 +28,7 @@
 							:disabled="loading"
 							label="title"
 							class="selector-wrapper--selector multiselect-board"
-							@option:selected="onSelectBoard">
+							@update:modelValue="onSelectBoard">
 							<template #selected-option="option">
 								<span>
 									<span :style="{ backgroundColor: '#' + option.color }" class="board-bullet" />
@@ -218,7 +218,7 @@ export default {
 
 	computed: {
 		isBoardAndStackChoosen() {
-			return !(this.selectedBoard === '' || this.selectedStack === '')
+			return !!this.selectedBoard && !!this.selectedStack
 		},
 
 		assignables() {
@@ -257,6 +257,10 @@ export default {
 			try {
 				const url = generateUrl('/apps/deck/boards/' + board.id)
 				const response = await axios.get(url)
+				// Ignore responses for a board that is no longer selected
+				if (this.selectedBoard?.id !== board.id) {
+					return
+				}
 				this.stacksFromBoard = response.data.stacks
 				this.labels = response.data.labels
 				this.boardUsers = response.data.users
@@ -365,8 +369,12 @@ export default {
 		},
 
 		async onSelectBoard(board) {
-			localStorage.setItem('deck.selectedBoardId', board.id)
 			this.selectedStack = ''
+			this.stacksFromBoard = []
+			if (!board) {
+				return
+			}
+			localStorage.setItem('deck.selectedBoardId', board.id)
 			await this.fetchBoardDetails(board)
 		},
 
