@@ -80,12 +80,14 @@
 					v-if="!card.archived"
 					variant="tertiary"
 					:name="t('deck', 'Not done')"
+					:aria-label="t('deck', 'Not done')"
+					:title="t('deck', 'Not done')"
 					@click="changeCardDoneStatus()">
 					<template #icon>
 						<ClearIcon :size="20" />
 					</template>
 				</NcButton>
-				<NcButton variant="secondary" @click="archiveUnarchiveCard()">
+				<NcButton v-if="!isNewCard" variant="secondary" @click="archiveUnarchiveCard()">
 					<template #icon>
 						<ArchiveIcon :size="20" />
 					</template>
@@ -149,9 +151,14 @@ export default defineComponent({
 			type: Boolean,
 			default: false,
 		},
+
+		isNewCard: {
+			type: Boolean,
+			default: false,
+		},
 	},
 
-	emits: ['input'],
+	emits: ['input', 'update:done'],
 	data() {
 		return {
 			lang: {
@@ -261,6 +268,10 @@ export default defineComponent({
 		},
 
 		changeCardDoneStatus() {
+			if (this.isNewCard) {
+				this.$emit('update:done', this.card.done ? null : new Date().toISOString())
+				return
+			}
 			this.changeCardDoneStatusInStore({ ...this.card, done: !this.card.done })
 		},
 
