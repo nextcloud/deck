@@ -62,6 +62,7 @@ class ConfigService {
 		if ($this->groupManager->isAdmin($userId)) {
 			$data['groupLimit'] = $this->get('groupLimit');
 			$data['federationEnabled'] = $this->get('federationEnabled');
+			$data['cardIdBadgeDefault'] = $this->get('cardIdBadgeDefault');
 		}
 		return $data;
 	}
@@ -91,10 +92,9 @@ class ConfigService {
 				}
 				return (bool)$this->config->getUserValue($this->getUserId(), Application::APP_ID, 'cardDetailsInModal', true);
 			case 'cardIdBadge':
-				if ($this->getUserId() === null) {
-					return false;
-				}
-				return (bool)$this->config->getUserValue($this->getUserId(), Application::APP_ID, 'cardIdBadge', false);
+				return $this->isCardIdBadgeEnabled();
+			case 'cardIdBadgeDefault':
+				return $this->isCardIdBadgeEnabledByDefault();
 		}
 		return false;
 	}
@@ -133,10 +133,15 @@ class ConfigService {
 		if ($userId === null) {
 			return false;
 		}
-		$appConfigState = $this->config->getAppValue(Application::APP_ID, 'cardIdBadge', 'yes') === 'no';
-		$defaultState = (bool)$this->config->getUserValue($userId, Application::APP_ID, 'cardIdBadge', $appConfigState);
+		return (bool)$this->config->getUserValue($userId, Application::APP_ID, 'cardIdBadge', $this->isCardIdBadgeEnabledByDefault());
+	}
 
-		return (bool)$this->config->getUserValue($userId, Application::APP_ID, 'cardIdBadge', $defaultState);
+	/**
+	 * Default for users who have not chosen themselves. Admins set it in the
+	 * Deck settings or with: occ config:app:set deck cardIdBadge --value=yes|no
+	 */
+	public function isCardIdBadgeEnabledByDefault(): bool {
+		return $this->config->getAppValue(Application::APP_ID, 'cardIdBadge', 'yes') === 'yes';
 	}
 
 	public function isStackAddCardAtTopEnabled(): bool {
@@ -194,6 +199,13 @@ class ConfigService {
 					false,
 					Operation::ConfigFederationUpdated->value,
 				));
+				break;
+			case 'cardIdBadgeDefault':
+				if (!$this->groupManager->isAdmin($userId)) {
+					throw new NoPermissionException('You must be admin to set the default for the card ID');
+				}
+				$result = filter_var($value, FILTER_VALIDATE_BOOLEAN);
+				$this->config->setAppValue(Application::APP_ID, 'cardIdBadge', $result ? 'yes' : 'no');
 				break;
 			case 'calendar':
 				$this->config->setUserValue($userId, Application::APP_ID, 'calendar', (string)$value);
