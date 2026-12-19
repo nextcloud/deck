@@ -27,15 +27,16 @@
 						:disabled="loading"
 						label="title"
 						class="selector-wrapper--selector multiselect-board"
-						@option:selected="onSelectBoard">
+						@option:selected="onSelectBoard"
+						@update:modelValue="onBoardUpdated">
 						<template #selected-option="option">
-							<span>
+							<span class="board-option" :title="option.title">
 								<span :style="{ backgroundColor: '#' + option.color }" class="board-bullet" />
 								<span data-cy="board-select-title">{{ option.title }}</span>
 							</span>
 						</template>
 						<template #option="option">
-							<span>
+							<span class="board-option" :title="option.title">
 								<span :style="{ backgroundColor: '#' + option.color }" class="board-bullet" />
 								<span data-cy="board-select-title">{{ option.title }}</span>
 							</span>
@@ -76,8 +77,9 @@
 			<DueDateSelector
 				:card="card"
 				:canEdit="!loading && !!selectedBoard"
-				@change="updateCardDue"
-				@input="updateCardDue" />
+				isNewCard
+				@input="updateCardDue"
+				@update:done="card.done = $event" />
 
 			<Description
 				:key="card.id"
@@ -127,6 +129,7 @@
 
 <script>
 import axios from '@nextcloud/axios'
+import { showError as showErrorMessage } from '@nextcloud/dialogs'
 import { generateUrl } from '@nextcloud/router'
 import {
 	NcButton,
@@ -142,6 +145,7 @@ import DueDateSelector from '../components/card/DueDateSelector.vue'
 import TagSelector from '../components/card/TagSelector.vue'
 import DeckIcon from '../components/icons/DeckIcon.vue'
 import { showError } from '../helpers/errors.js'
+import logger from '../logger.js'
 import Color from '../mixins/color.js'
 import { BoardApi } from '../services/BoardApi.js'
 import { CardApi } from '../services/CardApi.js'
@@ -197,6 +201,7 @@ export default {
 				labels: [],
 				assignedUsers: [],
 				duedate: null,
+				done: null,
 			},
 
 			boards: [],
@@ -217,7 +222,7 @@ export default {
 
 	computed: {
 		isBoardAndStackChoosen() {
-			return !(this.selectedBoard === '' || this.selectedStack === '')
+			return !!this.selectedBoard && !!this.selectedStack
 		},
 
 		assignables() {
@@ -256,6 +261,9 @@ export default {
 			try {
 				const url = generateUrl('/apps/deck/boards/' + board.id)
 				const response = await axios.get(url)
+				if (this.selectedBoard?.id !== board.id) {
+					return
+				}
 				this.stacksFromBoard = response.data.stacks
 				this.labels = response.data.labels
 				this.boardUsers = response.data.users
@@ -289,6 +297,14 @@ export default {
 					}),
 				})
 				this.newCard = response
+				if (this.card.done) {
+					try {
+						this.newCard = await cardApi.markCardAsDone(response)
+					} catch (error) {
+						logger.error('Failed to mark newly created card as done', { error })
+						showErrorMessage(t('deck', 'The card was created, but could not be marked as done.'))
+					}
+				}
 				this.creating = false
 				this.created = true
 				this.emitSubmit(window.location.protocol + '//' + window.location.host + generateUrl('/apps/deck') + `/card/${this.newCard.id}`)
@@ -366,7 +382,15 @@ export default {
 		async onSelectBoard(board) {
 			localStorage.setItem('deck.selectedBoardId', board.id)
 			this.selectedStack = ''
+			this.stacksFromBoard = []
 			await this.fetchBoardDetails(board)
+		},
+
+		onBoardUpdated(board) {
+			if (!board) {
+				this.selectedStack = ''
+				this.stacksFromBoard = []
+			}
 		},
 
 		onSelectStack(stack) {
@@ -409,6 +433,24 @@ h2 {
 	cursor: pointer;
 }
 
+.board-option {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+	overflow: hidden;
+
+	.board-bullet {
+		flex-shrink: 0;
+	}
+
+	[data-cy='board-select-title'] {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+}
+
 .modal-buttons {
 	display: flex;
 	justify-content: flex-end;
@@ -436,6 +478,8 @@ h2 {
 
 	.col {
 		display: flex;
+		align-items: center;
+		min-width: 0;
 		width: 50%;
 	}
 }
