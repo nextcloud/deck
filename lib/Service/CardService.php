@@ -62,6 +62,7 @@ class CardService {
 		private AssignmentService $assignmentService,
 		private IReferenceManager $referenceManager,
 		private IDBConnection $connection,
+		private CardWatcherService $cardWatcherService,
 		private ?string $userId,
 	) {
 	}
@@ -105,6 +106,7 @@ class CardService {
 		$assignedLabels = $this->labelMapper->findAssignedLabelsForCards($cardIds);
 		$assignedUsers = $this->assignedUsersMapper->findIn($cardIds);
 		$dependenciesByCard = $this->cardMapper->findDependenciesForCards($cardIds);
+		$watchersByCard = $this->cardWatcherService->getWatchersForCards($cardIds);
 
 		// Pre-group labels and users by card ID
 		$labelsByCard = [];
@@ -120,6 +122,7 @@ class CardService {
 			$card->setLabels($labelsByCard[$card->getId()] ?? []);
 			$card->setAssignedUsers($usersByCard[$card->getId()] ?? []);
 			$card->setDependentCards($dependenciesByCard[$card->getId()] ?? []);
+			$card->setWatchers($watchersByCard[$card->getId()] ?? []);
 		}
 
 		return array_map(

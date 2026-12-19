@@ -14,6 +14,8 @@ use OCA\Deck\Db\Acl;
 use OCA\Deck\Db\AclMapper;
 use OCA\Deck\Db\AssignmentMapper;
 use OCA\Deck\Db\BoardMapper;
+use OCA\Deck\Db\CardWatcherMapper;
+use OCA\Deck\Service\CardWatcherService;
 use OCA\Deck\Service\CirclesService;
 use OCA\Deck\Service\TeamBoardService;
 use OCP\EventDispatcher\Event;
@@ -29,6 +31,8 @@ class ParticipantCleanupListener implements IEventListener {
 		private BoardMapper $boardMapper,
 		private CirclesService $circlesService,
 		private TeamBoardService $teamBoardService,
+		private CardWatcherMapper $cardWatcherMapper,
+		private CardWatcherService $cardWatcherService,
 	) {
 	}
 
@@ -50,6 +54,7 @@ class ParticipantCleanupListener implements IEventListener {
 			}
 
 			$this->cleanupByParticipant(Acl::PERMISSION_TYPE_USER, $userId);
+			$this->cardWatcherMapper->deleteByUser($userId);
 		}
 
 		if ($event instanceof GroupDeletedEvent) {
@@ -75,13 +80,21 @@ class ParticipantCleanupListener implements IEventListener {
 
 	private function cleanupByParticipant(int $type, string $participant): void {
 		$acls = $this->aclMapper->findByParticipant($type, $participant);
+		$boardIds = [];
 		foreach ($acls as $acl) {
+			$boardIds[$acl->getBoardId()] = true;
 			$this->aclMapper->delete($acl);
 		}
 
 		$assignments = $this->assignmentMapper->findByParticipant($participant, $type);
 		foreach ($assignments as $assignment) {
 			$this->assignmentMapper->delete($assignment);
+		}
+
+		if ($type !== Acl::PERMISSION_TYPE_USER) {
+			foreach (array_keys($boardIds) as $boardId) {
+				$this->cardWatcherService->cleanupBoardAccess($boardId);
+			}
 		}
 	}
 }

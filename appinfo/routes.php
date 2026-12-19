@@ -153,6 +153,9 @@ return [
 		['name' => 'card_ocs#reorder', 'url' => '/api/v{apiVersion}/cards/{cardId}/reorder', 'verb' => 'PUT'],
 		['name' => 'card_ocs#assignDependentCard', 'url' => '/api/v{apiVersion}/cards/{cardId}/dependentCards/{dependentCardId}', 'verb' => 'POST'],
 		['name' => 'card_ocs#removeDependentCard', 'url' => '/api/v{apiVersion}/cards/{cardId}/dependentCards/{dependentCardId}', 'verb' => 'DELETE'],
+		['name' => 'card_ocs#getWatchers', 'url' => '/api/v{apiVersion}/cards/{cardId}/watchers', 'verb' => 'GET'],
+		['name' => 'card_ocs#addWatcher', 'url' => '/api/v{apiVersion}/cards/{cardId}/watchers', 'verb' => 'POST'],
+		['name' => 'card_ocs#removeWatcher', 'url' => '/api/v{apiVersion}/cards/{cardId}/watchers/{userId}', 'verb' => 'DELETE'],
 
 		['name' => 'stack_ocs#create', 'url' => '/api/v{apiVersion}/stacks', 'verb' => 'POST'],
 		['name' => 'stack_ocs#setDoneStack', 'url' => '/api/v{apiVersion}/stacks/{stackId}/done', 'verb' => 'PUT'],

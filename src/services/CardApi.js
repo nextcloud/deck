@@ -160,6 +160,16 @@ export class CardApi {
 			})
 	}
 
+	async addWatcher(cardId, userId) {
+		const response = await axios.post(this.ocsUrl(`/cards/${cardId}/watchers`), { userId })
+		return response.data.ocs.data
+	}
+
+	async removeWatcher(cardId, userId) {
+		const response = await axios.delete(this.ocsUrl(`/cards/${cardId}/watchers/${encodeURIComponent(userId)}`))
+		return response.data.ocs.data
+	}
+
 	archiveCard(card) {
 		return axios.put(this.url(`/cards/${card.id}/archive`))
 			.then(
