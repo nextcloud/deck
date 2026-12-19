@@ -24,7 +24,7 @@ describe('Upcoming card creation dialog layout', function() {
 				win.localStorage.removeItem('deck.selectedStackId')
 			},
 		})
-		cy.contains('button', 'Add card').click()
+		cy.get('[data-cy="action:add-card"]').click()
 		cy.get('.multiselect-board input').type(board.title)
 		cy.get('.vs__dropdown-menu').contains(board.title).click()
 		cy.get('.multiselect-list input').type(board.stacks[0].title)
