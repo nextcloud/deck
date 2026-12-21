@@ -245,7 +245,7 @@ OC.L10N.register(
     "Board owner" : "Tavlans ägare",
     "(Group)" : "(Grupp)",
     "(Team)" : "(Team)",
-    "(remote)" : "(extern)",
+    "(remote)" : "(fjärr)",
     "Can edit" : "Kan redigera",
     "Can share" : "Kan dela",
     "Can manage" : "Kan hantera",
