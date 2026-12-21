@@ -3,124 +3,125 @@
   - SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <template>
-	<div class="modal-scroller">
-		<div v-if="!creating && !created" id="modal-inner" :class="{ 'icon-loading': loading }">
-			<h2>{{ t('deck', 'Create a new card') }}</h2>
-			<input
-				ref="cardTitleInput"
-				v-model="card.title"
-				v-focus
-				type="text"
-				class="card-title"
-				:placeholder="t('deck', 'Card title')"
-				:disabled="loading">
+	<div class="card-picker">
+		<div class="modal-scroller">
+			<div v-if="!creating && !created" id="modal-inner" :class="{ 'icon-loading': loading }">
+				<h2>{{ t('deck', 'Create a new card') }}</h2>
+				<input
+					ref="cardTitleInput"
+					v-model="card.title"
+					v-focus
+					type="text"
+					class="card-title"
+					:placeholder="t('deck', 'Card title')"
+					:disabled="loading">
 
-			<div class="row">
-				<div class="col selector-wrapper">
-					<div class="selector-wrapper--icon">
-						<DeckIcon :size="20" />
+				<div class="row">
+					<div class="col selector-wrapper">
+						<div class="selector-wrapper--icon">
+							<DeckIcon :size="20" />
+						</div>
+						<NcSelect
+							v-model="selectedBoard"
+							:placeholder="t('deck', 'Select a board')"
+							:options="boards"
+							:disabled="loading"
+							label="title"
+							class="selector-wrapper--selector multiselect-board"
+							@option:selected="onSelectBoard">
+							<template #selected-option="option">
+								<span>
+									<span :style="{ backgroundColor: '#' + option.color }" class="board-bullet" />
+									<span data-cy="board-select-title">{{ option.title }}</span>
+								</span>
+							</template>
+							<template #option="option">
+								<span>
+									<span :style="{ backgroundColor: '#' + option.color }" class="board-bullet" />
+									<span data-cy="board-select-title">{{ option.title }}</span>
+								</span>
+							</template>
+						</NcSelect>
 					</div>
-					<NcSelect
-						v-model="selectedBoard"
-						:placeholder="t('deck', 'Select a board')"
-						:options="boards"
-						:disabled="loading"
-						label="title"
-						class="selector-wrapper--selector multiselect-board"
-						@option:selected="onSelectBoard">
-						<template #selected-option="option">
-							<span>
-								<span :style="{ backgroundColor: '#' + option.color }" class="board-bullet" />
-								<span data-cy="board-select-title">{{ option.title }}</span>
-							</span>
-						</template>
-						<template #option="option">
-							<span>
-								<span :style="{ backgroundColor: '#' + option.color }" class="board-bullet" />
-								<span data-cy="board-select-title">{{ option.title }}</span>
-							</span>
-						</template>
-					</NcSelect>
+
+					<div class="col selector-wrapper">
+						<div class="selector-wrapper--icon">
+							<FormatColumnsIcon :size="20" />
+						</div>
+						<NcSelect
+							v-model="selectedStack"
+							:placeholder="t('deck', 'Select a list')"
+							:options="stacksFromBoard"
+							:max-height="100"
+							:disabled="loading || !selectedBoard"
+							class="selector-wrapper--selector multiselect-list"
+							label="title"
+							@option:selected="onSelectStack" />
+					</div>
 				</div>
 
-				<div class="col selector-wrapper">
-					<div class="selector-wrapper--icon">
-						<FormatColumnsIcon :size="20" />
-					</div>
-					<NcSelect
-						v-model="selectedStack"
-						:placeholder="t('deck', 'Select a list')"
-						:options="stacksFromBoard"
-						:max-height="100"
-						:disabled="loading || !selectedBoard"
-						class="selector-wrapper--selector multiselect-list"
-						label="title"
-						@option:selected="onSelectStack" />
-				</div>
+				<TagSelector
+					:card="card"
+					:labels="labels"
+					:disabled="loading || !selectedBoard"
+					@select="onSelectLabel"
+					@remove="onRemoveLabel"
+					@newtag="addLabelToBoardAndCard" />
+
+				<AssignmentSelector
+					:card="card"
+					:assignables="assignables"
+					@select="onSelectUser"
+					@remove="onRemoveUser" />
+
+				<DueDateSelector
+					:card="card"
+					:canEdit="!loading && !!selectedBoard"
+					@change="updateCardDue"
+					@input="updateCardDue" />
+
+				<Description
+					:key="card.id"
+					:card="card"
+					@change="descriptionChanged" />
 			</div>
-
-			<TagSelector
-				:card="card"
-				:labels="labels"
-				:disabled="loading || !selectedBoard"
-				@select="onSelectLabel"
-				@remove="onRemoveLabel"
-				@newtag="addLabelToBoardAndCard" />
-
-			<AssignmentSelector
-				:card="card"
-				:assignables="assignables"
-				@select="onSelectUser"
-				@remove="onRemoveUser" />
-
-			<DueDateSelector
-				:card="card"
-				:canEdit="!loading && !!selectedBoard"
-				@change="updateCardDue"
-				@input="updateCardDue" />
-
-			<Description
-				:key="card.id"
-				:card="card"
-				@change="descriptionChanged" />
-
-			<div class="modal-buttons">
-				<NcButton @click="close">
-					{{ t('deck', 'Cancel') }}
-				</NcButton>
-				<NcButton
-					:disabled="loading || !isBoardAndStackChoosen"
-					variant="primary"
-					@click="createCard">
-					{{ t('deck', 'Create card') }}
-				</NcButton>
+			<div v-else id="modal-inner">
+				<NcEmptyContent v-if="creating">
+					<template #icon>
+						<NcLoadingIcon />
+					</template>
+					<template #name>
+						{{ t('deck', 'Creating the new card …') }}
+					</template>
+				</NcEmptyContent>
+				<NcEmptyContent v-else-if="created && showCreatedNotice">
+					<template #icon>
+						<CardPlusOutline />
+					</template>
+					<template #name>
+						{{ t('deck', 'Card "{card}" was added to "{board}"', { card: card.title, board: selectedBoard.title }) }}
+					</template>
+					<template #action>
+						<button class="primary" @click="openNewCard">
+							{{ t('deck', 'Open card') }}
+						</button>
+						<button @click="close">
+							{{ t('deck', 'Close') }}
+						</button>
+					</template>
+				</NcEmptyContent>
 			</div>
 		</div>
-		<div v-else id="modal-inner">
-			<NcEmptyContent v-if="creating">
-				<template #icon>
-					<NcLoadingIcon />
-				</template>
-				<template #name>
-					{{ t('deck', 'Creating the new card …') }}
-				</template>
-			</NcEmptyContent>
-			<NcEmptyContent v-else-if="created && showCreatedNotice">
-				<template #icon>
-					<CardPlusOutline />
-				</template>
-				<template #name>
-					{{ t('deck', 'Card "{card}" was added to "{board}"', { card: card.title, board: selectedBoard.title }) }}
-				</template>
-				<template #action>
-					<button class="primary" @click="openNewCard">
-						{{ t('deck', 'Open card') }}
-					</button>
-					<button @click="close">
-						{{ t('deck', 'Close') }}
-					</button>
-				</template>
-			</NcEmptyContent>
+		<div v-if="!creating && !created" class="modal-buttons">
+			<NcButton @click="close">
+				{{ t('deck', 'Cancel') }}
+			</NcButton>
+			<NcButton
+				:disabled="loading || !isBoardAndStackChoosen"
+				variant="primary"
+				@click="createCard">
+				{{ t('deck', 'Create card') }}
+			</NcButton>
 		</div>
 	</div>
 </template>
@@ -380,11 +381,28 @@ export default {
 <style lang="scss" scoped>
 @use '../css/selector.scss';
 
-.modal-scroller {
-	overflow: scroll;
+.card-picker {
+	display: flex;
+	flex-direction: column;
 	max-height: calc(80vh - 40px);
-	width: calc(100% - 24px);
+	width: 100%;
+}
+
+.modal-scroller {
+	min-height: 0;
+	overflow: auto;
 	padding: 12px;
+}
+
+@media (max-width: 512px), (max-height: 400px) {
+	.card-picker {
+		height: 100%;
+		max-height: none;
+	}
+
+	.modal-scroller {
+		flex: 1;
+	}
 }
 
 #modal-inner {
@@ -412,10 +430,9 @@ h2 {
 .modal-buttons {
 	display: flex;
 	justify-content: flex-end;
-	position: sticky;
-	bottom: 0;
-	z-index: 10100;
+	flex-shrink: 0;
 	gap: 12px;
+	padding: 12px 22px;
 }
 
 .v-select {
