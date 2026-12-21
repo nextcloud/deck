@@ -32,6 +32,7 @@ class Capabilities implements ICapability {
 			'deck' => [
 				'version' => $this->appManager->getAppVersion('deck'),
 				'canCreateBoards' => $this->permissionService->canCreate(),
+				'supportsDoneColumn' => true,
 				'apiVersions' => [
 					'1.0',
 					'1.1'
