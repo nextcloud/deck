@@ -78,7 +78,6 @@
 					:card="card"
 					:canEdit="!loading && !!selectedBoard"
 					isNewCard
-					@change="updateCardDue"
 					@input="updateCardDue"
 					@update:done="updateCardDone" />
 
