@@ -30,13 +30,13 @@
 							class="selector-wrapper--selector multiselect-board"
 							@option:selected="onSelectBoard">
 							<template #selected-option="option">
-								<span>
+								<span class="board-option" :title="option.title">
 									<span :style="{ backgroundColor: '#' + option.color }" class="board-bullet" />
 									<span data-cy="board-select-title">{{ option.title }}</span>
 								</span>
 							</template>
 							<template #option="option">
-								<span>
+								<span class="board-option" :title="option.title">
 									<span :style="{ backgroundColor: '#' + option.color }" class="board-bullet" />
 									<span data-cy="board-select-title">{{ option.title }}</span>
 								</span>
@@ -77,8 +77,10 @@
 				<DueDateSelector
 					:card="card"
 					:canEdit="!loading && !!selectedBoard"
+					isNewCard
 					@change="updateCardDue"
-					@input="updateCardDue" />
+					@input="updateCardDue"
+					@update:done="updateCardDone" />
 
 				<Description
 					:key="card.id"
@@ -143,6 +145,7 @@ import DueDateSelector from '../components/card/DueDateSelector.vue'
 import TagSelector from '../components/card/TagSelector.vue'
 import DeckIcon from '../components/icons/DeckIcon.vue'
 import { showError } from '../helpers/errors.js'
+import logger from '../logger.js'
 import Color from '../mixins/color.js'
 import { BoardApi } from '../services/BoardApi.js'
 import { CardApi } from '../services/CardApi.js'
@@ -198,6 +201,7 @@ export default {
 				labels: [],
 				assignedUsers: [],
 				duedate: null,
+				done: null,
 			},
 
 			boards: [],
@@ -290,6 +294,14 @@ export default {
 					}),
 				})
 				this.newCard = response
+				if (this.card.done) {
+					try {
+						this.newCard = await cardApi.markCardAsDone(response)
+					} catch (error) {
+						logger.error('Failed to mark newly created card as done', { error })
+						showError(new Error(t('deck', 'The card was created, but could not be marked as done.')))
+					}
+				}
 				this.creating = false
 				this.created = true
 				this.emitSubmit(window.location.protocol + '//' + window.location.host + generateUrl('/apps/deck') + `/card/${this.newCard.id}`)
@@ -335,6 +347,10 @@ export default {
 
 		updateCardDue(newValue) {
 			this.card.duedate = newValue
+		},
+
+		updateCardDone(done) {
+			this.card.done = done
 		},
 
 		descriptionChanged(newValue) {
@@ -427,6 +443,24 @@ h2 {
 	cursor: pointer;
 }
 
+.board-option {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+	overflow: hidden;
+
+	.board-bullet {
+		flex-shrink: 0;
+	}
+
+	[data-cy='board-select-title'] {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+}
+
 .modal-buttons {
 	display: flex;
 	justify-content: flex-end;
@@ -453,6 +487,8 @@ h2 {
 
 	.col {
 		display: flex;
+		align-items: center;
+		min-width: 0;
 		width: 50%;
 	}
 }
