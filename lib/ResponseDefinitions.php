@@ -70,7 +70,7 @@ namespace OCA\Deck;
  *     createdAt: int,
  *     createdBy: DeckParticipant|string,
  *     deletedAt: int,
- *     extendedData: array<string, mixed>|list<empty>,
+ *     extendedData: mixed,
  * }
  *
  * @psalm-type DeckCard = array{
@@ -139,7 +139,7 @@ namespace OCA\Deck;
  *     lastModified: int,
  *     shareToken: ?string,
  *     externalId: ?int,
- *     settings: array<string, mixed>|list<empty>,
+ *     settings: mixed,
  *     ETag: string,
  * }
  *

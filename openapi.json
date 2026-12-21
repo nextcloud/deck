@@ -163,18 +163,7 @@
                         "format": "int64"
                     },
                     "extendedData": {
-                        "oneOf": [
-                            {
-                                "type": "object",
-                                "additionalProperties": {
-                                    "type": "object"
-                                }
-                            },
-                            {
-                                "type": "array",
-                                "maxItems": 0
-                            }
-                        ]
+                        "type": "object"
                     }
                 }
             },
@@ -291,18 +280,7 @@
                         "nullable": true
                     },
                     "settings": {
-                        "oneOf": [
-                            {
-                                "type": "object",
-                                "additionalProperties": {
-                                    "type": "object"
-                                }
-                            },
-                            {
-                                "type": "array",
-                                "maxItems": 0
-                            }
-                        ]
+                        "type": "object"
                     },
                     "ETag": {
                         "type": "string"
