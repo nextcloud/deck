@@ -40,7 +40,14 @@
                         "format": "int64"
                     },
                     "participant": {
-                        "$ref": "#/components/schemas/Participant"
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/Participant"
+                            },
+                            {
+                                "type": "string"
+                            }
+                        ]
                     },
                     "type": {
                         "type": "integer",
@@ -86,7 +93,14 @@
                         "format": "int64"
                     },
                     "participant": {
-                        "$ref": "#/components/schemas/Participant"
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/Participant"
+                            },
+                            {
+                                "type": "string"
+                            }
+                        ]
                     },
                     "cardId": {
                         "type": "integer",
@@ -135,17 +149,32 @@
                         "format": "int64"
                     },
                     "createdBy": {
-                        "type": "string"
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/Participant"
+                            },
+                            {
+                                "type": "string"
+                            }
+                        ]
                     },
                     "deletedAt": {
                         "type": "integer",
                         "format": "int64"
                     },
                     "extendedData": {
-                        "type": "object",
-                        "additionalProperties": {
-                            "type": "object"
-                        }
+                        "oneOf": [
+                            {
+                                "type": "object",
+                                "additionalProperties": {
+                                    "type": "object"
+                                }
+                            },
+                            {
+                                "type": "array",
+                                "maxItems": 0
+                            }
+                        ]
                     }
                 }
             },
@@ -262,10 +291,18 @@
                         "nullable": true
                     },
                     "settings": {
-                        "type": "object",
-                        "additionalProperties": {
-                            "type": "object"
-                        }
+                        "oneOf": [
+                            {
+                                "type": "object",
+                                "additionalProperties": {
+                                    "type": "object"
+                                }
+                            },
+                            {
+                                "type": "array",
+                                "maxItems": 0
+                            }
+                        ]
                     },
                     "ETag": {
                         "type": "string"

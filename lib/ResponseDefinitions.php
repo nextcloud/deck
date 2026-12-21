@@ -11,6 +11,7 @@ namespace OCA\Deck;
 
 /**
  * A user, group, team or federated user, as stored in an ACL entry, an assignment or an owner field.
+ * Where the server has not resolved it, the field holds the plain ID instead.
  * `type` follows the ACL participant types: 0 user, 1 group, 6 federated user, 7 team.
  *
  * @psalm-type DeckParticipant = array{
@@ -32,7 +33,7 @@ namespace OCA\Deck;
  *
  * @psalm-type DeckAcl = array{
  *     id: int,
- *     participant: DeckParticipant,
+ *     participant: DeckParticipant|string,
  *     type: int,
  *     boardId: int,
  *     permissionEdit: bool,
@@ -55,7 +56,7 @@ namespace OCA\Deck;
  *
  * @psalm-type DeckAssignment = array{
  *     id: int,
- *     participant: DeckParticipant,
+ *     participant: DeckParticipant|string,
  *     cardId: int,
  *     type: int,
  * }
@@ -67,9 +68,9 @@ namespace OCA\Deck;
  *     data: string,
  *     lastModified: int,
  *     createdAt: int,
- *     createdBy: string,
+ *     createdBy: DeckParticipant|string,
  *     deletedAt: int,
- *     extendedData: array<string, mixed>,
+ *     extendedData: array<string, mixed>|list<empty>,
  * }
  *
  * @psalm-type DeckCard = array{
@@ -138,7 +139,7 @@ namespace OCA\Deck;
  *     lastModified: int,
  *     shareToken: ?string,
  *     externalId: ?int,
- *     settings: array<string, mixed>,
+ *     settings: array<string, mixed>|list<empty>,
  *     ETag: string,
  * }
  *
