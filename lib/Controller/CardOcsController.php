@@ -188,7 +188,7 @@ class CardOcsController extends OCSController {
 	/**
 	 * Update a card
 	 *
-	 * Leaving out done or color keeps their current value; sending null clears it.
+	 * The card is replaced: due date, start date and done are cleared when left out. Leaving out color keeps it, null clears it.
 	 *
 	 * @param int $id ID of the card
 	 * @param string $title Title of the card
@@ -202,7 +202,7 @@ class CardOcsController extends OCSController {
 	 * @param bool|null $archived Whether the card is archived
 	 * @param string|null $startdate Start date in ISO 8601
 	 * @param string|null $description Description in Markdown, unchanged if not given
-	 * @param string|null $done Time the card was marked done in ISO 8601, null to mark it not done
+	 * @param string|null $done Time the card was marked done in ISO 8601, null or left out to mark it not done
 	 * @param string|null $color Colour of the card as a hex value without the leading #, null to clear it
 	 * @return DataResponse<Http::STATUS_OK, DeckCard, array{}>
 	 *
@@ -211,7 +211,7 @@ class CardOcsController extends OCSController {
 	#[NoAdminRequired]
 	#[PublicPage]
 	public function update(int $id, string $title, int $stackId, string $type, int $order, $duedate, $deletedAt, ?int $boardId, array|string|null $owner = null, $archived = null, $startdate = null, ?string $description = null, ?string $done = null, ?string $color = null): DataResponse {
-		// Sending done or color as null clears it, leaving it out keeps it
+		// Keep the difference between left out and null: CardService treats them differently for color
 		$params = $this->request->getParams();
 		$doneValue = array_key_exists('done', $params) ? new OptionalNullableValue($done) : null;
 		$colorValue = array_key_exists('color', $params) ? new OptionalNullableValue($color) : null;

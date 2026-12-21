@@ -1807,7 +1807,7 @@
             "put": {
                 "operationId": "card_ocs-update",
                 "summary": "Update a card",
-                "description": "Leaving out done or color keeps their current value; sending null clears it.",
+                "description": "The card is replaced: due date, start date and done are cleared when left out. Leaving out color keeps it, null clears it.",
                 "tags": [
                     "card_ocs"
                 ],
@@ -1917,7 +1917,7 @@
                                         "type": "string",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "Time the card was marked done in ISO 8601, null to mark it not done"
+                                        "description": "Time the card was marked done in ISO 8601, null or left out to mark it not done"
                                     },
                                     "color": {
                                         "type": "string",
