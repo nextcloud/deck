@@ -7,9 +7,11 @@
 
 namespace OCA\Deck\Middleware;
 
+use OCA\Deck\AppInfo\Application;
 use OCA\Deck\Service\DefaultBoardService;
 use OCA\Deck\Service\PermissionService;
 use OCP\AppFramework\Middleware;
+use OCP\IAppConfig;
 use OCP\IL10N;
 use Psr\Log\LoggerInterface;
 
@@ -20,6 +22,7 @@ class DefaultBoardMiddleware extends Middleware {
 		private IL10N $l10n,
 		private DefaultBoardService $defaultBoardService,
 		private PermissionService $permissionService,
+		private IAppConfig $appConfig,
 		private ?string $userId,
 	) {
 	}
@@ -27,7 +30,10 @@ class DefaultBoardMiddleware extends Middleware {
 	#[\Override]
 	public function beforeController($controller, $methodName) {
 		try {
-			if ($this->userId !== null && $this->defaultBoardService->checkFirstRun($this->userId) && $this->permissionService->canCreate()) {
+			if ($this->userId !== null
+				&& $this->defaultBoardService->checkFirstRun($this->userId)
+				&& $this->appConfig->getValueBool(Application::APP_ID, 'createDefaultBoard', true)
+				&& $this->permissionService->canCreate()) {
 				$this->defaultBoardService->createDefaultBoard($this->l10n->t('Welcome to Nextcloud Deck!'), $this->userId, 'bf678b');
 			}
 		} catch (\Throwable $e) {
