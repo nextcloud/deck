@@ -22,6 +22,7 @@ use PHPUnit\Framework\TestCase;
 
 class TextContextProviderTest extends TestCase {
 	private CardService&MockObject $cardService;
+	private PermissionService&MockObject $permissionService;
 	private TextContextProvider $provider;
 
 	protected function setUp(): void {
@@ -30,11 +31,12 @@ class TextContextProviderTest extends TestCase {
 			$this->markTestSkipped('Text app not available');
 		}
 		$this->cardService = $this->createMock(CardService::class);
+		$this->permissionService = $this->createMock(PermissionService::class);
 		$this->provider = new TextContextProvider(
 			$this->createMock(SecureRandom::class),
 			$this->cardService,
 			$this->createMock(CardMapper::class),
-			$this->createMock(PermissionService::class),
+			$this->permissionService,
 			'admin',
 			5,
 		);
@@ -74,5 +76,29 @@ class TextContextProviderTest extends TestCase {
 
 		$this->expectException(NotPermittedException::class);
 		$this->provider->buildDocument();
+	}
+
+	public function testIsReadOnlyWhenEditPermissionDenied(): void {
+		// checkPermission throws NoPermissionException instead of returning
+		// false, so a read-only user must be reported as read-only rather than
+		// having the session request fail entirely
+		$this->permissionService->method('checkPermission')
+			->willThrowException(new NoPermissionException('Permission denied'));
+
+		$this->assertTrue($this->provider->isReadOnly());
+	}
+
+	public function testIsNotReadOnlyWhenEditPermissionGranted(): void {
+		$this->permissionService->method('checkPermission')->willReturn(true);
+
+		$this->assertFalse($this->provider->isReadOnly());
+	}
+
+	public function testPrepareSessionIsReadOnlyWhenEditPermissionDenied(): void {
+		$this->permissionService->method('checkPermission')
+			->willThrowException(new NoPermissionException('Permission denied'));
+
+		$session = $this->provider->prepareSession();
+		$this->assertTrue($session->readOnly);
 	}
 }
