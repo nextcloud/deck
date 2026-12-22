@@ -234,6 +234,7 @@ class AttachmentService {
 			'cardId' => $cardId,
 			'shareId' => $externalShare->getId(),
 			'userId' => $externalShare->getUser(),
+			'accessToken' => $this->permissionService->getAccessToken(),
 		]);
 	}
 

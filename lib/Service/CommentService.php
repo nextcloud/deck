@@ -206,6 +206,7 @@ class CommentService {
 				return [
 					'mentionId' => $mention['id'],
 					'mentionCloudId' => $mentionCloudId,
+					'mentionUserId' => $mention['type'] === 'user' ? $mention['id'] : $mentionCloudId,
 					'mentionRemote' => $remote,
 					'mentionType' => $mention['type'],
 					'mentionDisplayName' => $displayName

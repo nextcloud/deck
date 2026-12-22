@@ -1254,6 +1254,10 @@ class DeckShareProvider implements \OCP\Share\IShareProvider, IPartialShareProvi
 			return null;
 		}
 
+		if ($share->getSharedBy() !== $this->userId) {
+			return null;
+		}
+
 		$userFolder = $this->rootFolder->getUserFolder($share->getSharedBy());
 		$node = $share->getNode();
 		$files = $userFolder->getById($node->getId());

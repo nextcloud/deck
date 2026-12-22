@@ -171,6 +171,7 @@ class ExternalBoardService {
 					$comments[$i]['mentions'][$j]['mentionDisplayName'] = $localizedMention->getCloudId()->getId();
 					$comments[$i]['mentions'][$j]['mentionCloudId'] = $localizedMention->getCloudId()->getId();
 					$comments[$i]['mentions'][$j]['mentionRemote'] = $localizedMention->getCloudId()->getRemote();
+					$comments[$i]['mentions'][$j]['mentionUserId'] = $localizedMention->getCloudId()->getId();
 				}
 			}
 		}
