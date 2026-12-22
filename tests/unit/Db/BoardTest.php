@@ -124,4 +124,36 @@ class BoardTest extends TestCase {
 			'teamId' => null,
 		], $board->jsonSerialize());
 	}
+
+	public function testETagWithoutSettings() {
+		$board = $this->createBoard();
+		$board->setLastModified(1234);
+		$this->assertEquals(md5('1234'), $board->getETag());
+	}
+
+	public function testETagChangesWithSettings() {
+		$board = $this->createBoard();
+		$board->setLastModified(1234);
+		$board->setSettings(['notify-due' => 'assigned', 'calendar' => true]);
+		$before = $board->getETag();
+		$this->assertNotEquals(md5('1234'), $before);
+		$this->assertEquals($before, $board->getETag());
+
+		$board->setSettings(['notify-due' => 'off', 'calendar' => true]);
+		$after = $board->getETag();
+		$this->assertNotEquals($before, $after);
+
+		$board->setSettings(['notify-due' => 'off', 'calendar' => false]);
+		$this->assertNotEquals($after, $board->getETag());
+	}
+
+	public function testETagDiffersPerUserSettings() {
+		$alice = $this->createBoard();
+		$alice->setLastModified(1234);
+		$alice->setSettings(['notify-due' => 'off', 'calendar' => true]);
+		$bob = $this->createBoard();
+		$bob->setLastModified(1234);
+		$bob->setSettings(['notify-due' => 'assigned', 'calendar' => true]);
+		$this->assertNotEquals($alice->getETag(), $bob->getETag());
+	}
 }
