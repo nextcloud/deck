@@ -11,17 +11,46 @@ namespace OCA\Deck\Sharing;
 
 use OC\Files\Filesystem;
 use OCA\Deck\Service\ConfigService;
+use OCA\Files_Sharing\Event\ShareMountedEvent;
 use OCP\EventDispatcher\IEventDispatcher;
+use OCP\Files\Config\IMountProviderCollection;
+use OCP\Files\Config\IUserMountCache;
+use OCP\Files\Mount\IMountManager;
+use OCP\IUser;
 use OCP\Server;
 use OCP\Share\Events\BeforeShareCreatedEvent;
 use OCP\Share\Events\VerifyMountPointEvent;
 use OCP\Share\IShare;
+use Psr\Log\LoggerInterface;
 
 class Listener {
 	private ConfigService $configService;
+	private IMountManager $mountManager;
+	private IMountProviderCollection $mountProviderCollection;
+	private IUserMountCache $userMountCache;
+	private DeckShareProvider $deckShareProvider;
+	private LoggerInterface $logger;
 
-	public function __construct(ConfigService $configService) {
+	/**
+	 * Node ids by resolved target per user, which are not in the mount cache yet during the setup
+	 * @var array<string, array<string, int>>
+	 */
+	private array $resolvedTargets = [];
+
+	public function __construct(
+		ConfigService $configService,
+		IMountManager $mountManager,
+		IMountProviderCollection $mountProviderCollection,
+		IUserMountCache $userMountCache,
+		DeckShareProvider $deckShareProvider,
+		LoggerInterface $logger,
+	) {
 		$this->configService = $configService;
+		$this->mountManager = $mountManager;
+		$this->mountProviderCollection = $mountProviderCollection;
+		$this->userMountCache = $userMountCache;
+		$this->deckShareProvider = $deckShareProvider;
+		$this->logger = $logger;
 	}
 
 	public function register(IEventDispatcher $dispatcher): void {
@@ -30,6 +59,7 @@ class Listener {
 		 */
 		$dispatcher->addListener(BeforeShareCreatedEvent::class, [self::class, 'listenPreShare'], 1000);
 		$dispatcher->addListener(VerifyMountPointEvent::class, [self::class, 'listenVerifyMountPointEvent'], 1000);
+		$dispatcher->addListener(ShareMountedEvent::class, [self::class, 'listenShareMountedEvent']);
 	}
 
 	public static function listenPreShare(BeforeShareCreatedEvent $event): void {
@@ -42,6 +72,12 @@ class Listener {
 		/** @var self $listener */
 		$listener = Server::get(self::class);
 		$listener->overwriteMountPoint($event);
+	}
+
+	public static function listenShareMountedEvent(ShareMountedEvent $event): void {
+		/** @var self $listener */
+		$listener = Server::get(self::class);
+		$listener->resolveMountPoint($event);
 	}
 
 	public function overwriteShareTarget(BeforeShareCreatedEvent $event): void {
@@ -88,6 +124,101 @@ class Listener {
 			if (!$event->getView()->is_dir($parent)) {
 				$event->getView()->mkdir($parent);
 			}
+		}
+	}
+
+	/**
+	 * Shares without a deck user share keep the placeholder for mount point
+	 * validation; resolve it on mount once and store the target in a deck user
+	 * share. A mount already cached under the placeholder never re-fires
+	 * VerifyMountPointEvent, so this is the only remaining chance to fix it.
+	 */
+	public function resolveMountPoint(ShareMountedEvent $event): void {
+		$mount = $event->getMount();
+		$share = $mount->getShare();
+
+		if (($share->getShareType() !== IShare::TYPE_DECK
+				&& $share->getShareType() !== DeckShareProvider::SHARE_TYPE_DECK_USER)
+			|| !str_starts_with($share->getTarget(), DeckShareProvider::DECK_FOLDER_PLACEHOLDER . '/')) {
+			return;
+		}
+
+		$user = $mount->getUser();
+		$uid = $user->getUID();
+		try {
+			$attachmentFolder = $this->getUsableAttachmentFolder($user, $this->configService->getAttachmentFolder($uid));
+			$target = str_replace(DeckShareProvider::DECK_FOLDER_PLACEHOLDER, $attachmentFolder, $share->getTarget());
+			// The root folder as attachment folder results in "//file.txt"
+			$target = Filesystem::normalizePath($target);
+			$target = $this->getUniqueTarget($user, $target, $share->getNodeId());
+			// The share storage uses the target of the share as its mount point
+			$oldMountPoint = $mount->getMountPoint();
+			$share->setTarget($target);
+			$mount->setMountPoint('/' . $uid . '/files' . $target . '/');
+
+			// Not IManager::moveShare(), which would update the share mounts again
+			foreach ($mount->getGroupedShares() as $groupedShare) {
+				if (($groupedShare->getShareType() === IShare::TYPE_DECK
+						|| $groupedShare->getShareType() === DeckShareProvider::SHARE_TYPE_DECK_USER)
+					&& str_starts_with($groupedShare->getTarget(), DeckShareProvider::DECK_FOLDER_PLACEHOLDER . '/')) {
+					$groupedShare->setTarget($target);
+					$this->deckShareProvider->move($groupedShare, $uid);
+				}
+			}
+
+			// A partial path setup adds authoritative mounts without rewriting the
+			// mount index; drop the stale placeholder entry so the next lookup falls
+			// back to a full setup that rebuilds it from the resolved target.
+			if ($oldMountPoint !== $mount->getMountPoint()) {
+				$this->userMountCache->removeMount($oldMountPoint, $user);
+			}
+		} catch (\Throwable $e) {
+			// files_sharing skips the whole share mount on exceptions
+			$this->logger->warning('Could not resolve the mount point of deck share ' . $share->getId(), ['exception' => $e]);
+		}
+	}
+
+	/**
+	 * A regular file can sit where the attachment folder should be; pick a
+	 * sibling name the folder can actually occupy before a target under it is
+	 * persisted.
+	 */
+	private function getUsableAttachmentFolder(IUser $user, string $folder): string {
+		$homeMount = $this->mountManager->getAll()['/' . $user->getUID() . '/'] ?? $this->mountProviderCollection->getHomeMountForUser($user);
+		$cache = $homeMount->getStorage()->getCache();
+
+		$uniqueFolder = $folder;
+		for ($i = 2; ; $i++) {
+			$entry = $cache->get('files' . $uniqueFolder);
+			if ($entry === false || $entry->getMimeType() === 'httpd/unix-directory') {
+				return $uniqueFolder;
+			}
+			$uniqueFolder = Filesystem::normalizePath($folder . ' (' . $i . ')');
+		}
+	}
+
+	/**
+	 * Like ShareTargetValidator::generateUniqueTarget() of files_sharing, without setting up the file system.
+	 * Any cached mount of another node is a conflict, regardless of its mount provider.
+	 */
+	private function getUniqueTarget(IUser $user, string $target, int $nodeId): string {
+		// The home mount is not set up yet when the share mounts of another user are updated
+		$homeMount = $this->mountManager->getAll()['/' . $user->getUID() . '/'] ?? $this->mountProviderCollection->getHomeMountForUser($user);
+		$cache = $homeMount->getStorage()->getCache();
+		$pathInfo = pathinfo($target);
+		$extension = isset($pathInfo['extension']) ? '.' . $pathInfo['extension'] : '';
+
+		$uniqueTarget = $target;
+		for ($i = 2; ; $i++) {
+			$mount = $this->userMountCache->getMountAtPath($user, '/' . $user->getUID() . '/files' . $uniqueTarget . '/');
+			if (!$cache->inCache('files' . $uniqueTarget)
+				&& ($mount === null || $mount->getRootId() === $nodeId)
+				&& ($this->resolvedTargets[$user->getUID()][$uniqueTarget] ?? $nodeId) === $nodeId) {
+				$this->resolvedTargets[$user->getUID()][$uniqueTarget] = $nodeId;
+				return $uniqueTarget;
+			}
+			$uniqueTarget = $pathInfo['dirname'] . '/' . $pathInfo['filename'] . ' (' . $i . ')' . $extension;
+			$uniqueTarget = Filesystem::normalizePath($uniqueTarget);
 		}
 	}
 }
