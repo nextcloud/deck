@@ -315,6 +315,7 @@ OC.L10N.register(
     "Not done" : "Nehotové",
     "Unarchive card" : "Zrušit archivaci karty",
     "Archive card" : "Archivovat kartu",
+    "Add start date" : "Přidat datum začátku",
     "Assign a tag to this card…" : "Přiřadit této kartě štítek …",
     "Create a new tag:" : "Vytvořit nový štítek:",
     "(group)" : "(skupina)",
