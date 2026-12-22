@@ -111,64 +111,6 @@ import { useBoardStore } from '../../stores/board.js'
 import { useCardStore } from '../../stores/card.js'
 import { useSettingsStore } from '../../stores/settings.js'
 
-const settingsStore = useSettingsStore()
-const cardStore = useCardStore()
-const boardStore = useBoardStore()
-
-const isEditingTitle = ref(false)
-const titleEditing = ref('')
-const hasActivity = ref(capabilities && capabilities.activity)
-const activeTabId = ref(tabId || 'details')
-
-const cardSidebar = useTemplateRef('cardSidebar')
-
-const currentCard = computed(() => cardStore.cardById(id))
-
-const cardOwnerDisplayName = computed(() => {
-	return currentCard.value.owner?.displayname ?? currentCard.value.owner?.uid ?? currentCard.value.owner ?? null
-})
-const cardOwner = computed(() => {
-	const owner = currentCard.value.owner
-	if (!owner) {
-		return null
-	}
-	return {
-		uid: owner?.uid ?? (typeof owner === 'string' ? owner : null),
-		displayName: cardOwnerDisplayName.value,
-	}
-})
-const modifiedTimestamp = computed(() => currentCard.value?.lastModified ? currentCard.value.lastModified * 1000 : null)
-const createdTimestamp = computed(() => currentCard.value?.createdAt ? currentCard.value.createdAt * 1000 : null)
-
-const modifiedDate = useFormatRelativeTime(modifiedTimestamp, { ignoreSeconds: true, relativeTime: 'short' })
-const createdDate = useFormatRelativeTime(createdTimestamp, { ignoreSeconds: true, relativeTime: 'short' })
-const modifiedDateAbsolute = useFormatTime(modifiedTimestamp)
-const createdDateAbsolute = useFormatTime(createdTimestamp)
-
-const subtitle = computed(() => t('deck', 'Modified: {modifiedDate} ⸱ Created: {createdDate}', {
-	modifiedDate: modifiedDate.value,
-	createdDate: createdDate.value,
-}))
-
-const subtitleTooltip = computed(() => {
-	const owner = cardOwnerDisplayName.value
-	if (owner) {
-		return t('deck', 'Modified: {modifiedDate}\nCreated: {createdDate}\nCreated by: {owner}', {
-			modifiedDate: modifiedDateAbsolute.value,
-			createdDate: createdDateAbsolute.value,
-			owner,
-		})
-	}
-
-	return t('deck', 'Modified: {modifiedDate}\nCreated: {createdDate}', {
-		modifiedDate: modifiedDate.value,
-		createdDate: createdDate.value,
-	})
-})
-
-const cardDetailsInModal = computed({
-	get() {
-		return settingsStore.configByKey('cardDetailsInModal')
 const { id, tabId, tabQuery } = defineProps({
 	id: {
 		type: Number,
@@ -222,8 +164,8 @@ const cardOwner = computed(() => {
 const modifiedTimestamp = computed(() => currentCard.value?.lastModified ? currentCard.value.lastModified * 1000 : null)
 const createdTimestamp = computed(() => currentCard.value?.createdAt ? currentCard.value.createdAt * 1000 : null)
 
-const modifiedDate = useFormatRelativeTime(modifiedTimestamp)
-const createdDate = useFormatRelativeTime(createdTimestamp)
+const modifiedDate = useFormatRelativeTime(modifiedTimestamp, { ignoreSeconds: true, relativeTime: 'short' })
+const createdDate = useFormatRelativeTime(createdTimestamp, { ignoreSeconds: true, relativeTime: 'short' })
 const modifiedDateAbsolute = useFormatTime(modifiedTimestamp)
 const createdDateAbsolute = useFormatTime(createdTimestamp)
 

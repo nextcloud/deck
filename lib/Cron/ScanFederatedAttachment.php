@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace OCA\Deck\Cron;
 
+use OCA\Deck\Service\PermissionService;
 use OCA\Deck\Sharing\RemoteShareHelper;
 use OCA\Files_Sharing\External\Manager as ExternalShareManager;
 use OCP\AppFramework\Utility\ITimeFactory;
@@ -32,6 +33,7 @@ class ScanFederatedAttachment extends QueuedJob {
 		private readonly IManager $shareManager,
 		private readonly RemoteShareHelper $remoteShareHelper,
 		private readonly ICloudIdManager $cloudIdManager,
+		private readonly PermissionService $permissionService,
 		ITimeFactory $time,
 	) {
 		parent::__construct($time);
@@ -43,9 +45,10 @@ class ScanFederatedAttachment extends QueuedJob {
 		$shareId = $argument['shareId'];
 		$userId = $argument['userId'];
 		$attempt = $argument['attempt'] ?? 1;
+		$accessToken = $argument['accessToken'] ?? null;
 		$user = $this->userManager->get($userId);
 
-		if ($user === null) {
+		if ($user === null || empty($accessToken)) {
 			return;
 		}
 
@@ -76,21 +79,20 @@ class ScanFederatedAttachment extends QueuedJob {
 				'shareId' => $shareId,
 				'userId' => $userId,
 				'attempt' => $attempt,
+				'accessToken' => $accessToken,
 			]);
 			return;
 		}
 
+		$this->permissionService->setAccessToken($accessToken);
 		$share = $this->shareManager->newShare();
 		$share->setNode($node);
 		$share->setShareType(ISHARE::TYPE_DECK);
 		$share->setSharedWith((string)$cardId);
 		$share->setPermissions(Constants::PERMISSION_READ);
 		$federatedId = $this->cloudIdManager->getCloudId($externalShare->getOwner(), $externalShare->getRemote())->getId();
-		$share->setSharedBy($externalShare->getUser());
-		$share->setShareOwner($externalShare->getUser());
-		$share = $this->shareManager->createShare($share);
-
 		$share->setSharedBy($federatedId);
-		$this->shareManager->updateShare($share);
+		$share->setShareOwner($externalShare->getUser());
+		$this->shareManager->createShare($share);
 	}
 }

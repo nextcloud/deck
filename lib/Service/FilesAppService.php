@@ -173,7 +173,11 @@ class FilesAppService implements IAttachmentService, ICustomAttachmentService {
 					'shareToken' => $externalShare ? $externalShare->getRefreshToken() : null,
 				]);
 			} else {
-				$shareToken = $this->ensureFederatedAttachmentShare($share, $node, $requestUserId);
+				try {
+					$shareToken = $this->ensureFederatedAttachmentShare($share, $node, $requestUserId);
+				} catch (\Throwable $e) {
+					$shareToken = null;
+				}
 				$attachment->setExtendedData([
 					'shareToken' => $shareToken,
 				]);
@@ -182,11 +186,10 @@ class FilesAppService implements IAttachmentService, ICustomAttachmentService {
 
 		if ($this->userId !== null) {
 			$userFolder = $this->rootFolder->getUserFolder($this->userId);
-			$files = $userFolder->getById($node->getId());
-			if (count($files) === 0) {
+			$file = $userFolder->getFirstNodeById($node->getId());
+			if ($file === null) {
 				return $attachment;
 			}
-			$file = array_shift($files);
 			$attachment->setExtendedData([
 				'path' => $userFolder->getRelativePath($file->getPath()),
 				'fileid' => $file->getId(),

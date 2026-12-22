@@ -366,32 +366,13 @@ class RemoteShareHelper {
 	 */
 	private function deleteExternalSharesSharedByFederatedUser(array $deckShareIds, string $federatedCloudId): void {
 		$qb = $this->dbConnection->getQueryBuilder();
-		$qb->select('id', 'file_source', 'uid_owner', 'uid_initiator', 'share_with', 'share_type')
+		$qb->select('id')
 			->from('share')
 			->where($qb->expr()->in('id', $qb->createNamedParameter($deckShareIds, IQueryBuilder::PARAM_INT_ARRAY)))
 			->andWhere($qb->expr()->eq('uid_initiator', $qb->createNamedParameter($federatedCloudId)));
 
 		$cursor = $qb->executeQuery();
-		$shareIds = [];
-		$cardIds = [];
 		while ($row = $cursor->fetchAssociative()) {
-			$shareIds[] = (int)$row['id'];
-			$cardIds[(int)$row['share_with']] = true;
-
-			$files = $this->rootFolder->getById((int)$row['file_source']);
-			if ($files === []) {
-				continue;
-			}
-
-			$share = $this->shareManager->newShare();
-			$share->setNode(array_shift($files));
-			$share->setSharedBy((string)$row['uid_initiator']);
-			$share->setShareOwner((string)$row['uid_owner']);
-			$this->deleteRootExternalShare($share);
-
-			if ((int)$row['share_type'] !== IShare::TYPE_DECK) {
-				continue;
-			}
 			try {
 				$this->shareManager->deleteShare($this->shareManager->getShareById(Application::APP_ID . ':' . $row['id']));
 			} catch (\Exception) {
@@ -399,14 +380,6 @@ class RemoteShareHelper {
 			}
 		}
 		$cursor->closeCursor();
-
-		if ($shareIds === []) {
-			return;
-		}
-
-		foreach (array_keys($cardIds) as $cardId) {
-			$this->attachmentCacheHelper->clearAttachmentCount((int)$cardId);
-		}
 	}
 
 	public function findFederatedAttachmentShareToken(int $fileId, string $federatedCloudId): ?string {

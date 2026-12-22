@@ -64,6 +64,14 @@ class PermissionService {
 	}
 
 	/**
+	 * Get AccessToken for requests from federation shares
+	 * @return string|null
+	 */
+	public function getAccessToken(): ?string {
+		return $this->accessToken;
+	}
+
+	/**
 	 * Get permissions for all supplied card ids
 	 * @param int[] $cardIds
 	 * @param ?string $userId
