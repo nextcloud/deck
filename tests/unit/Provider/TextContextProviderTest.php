@@ -8,6 +8,7 @@
 namespace OCA\Deck\Provider;
 
 use OC\Security\SecureRandom;
+use OCA\Deck\Db\Acl;
 use OCA\Deck\Db\Card;
 use OCA\Deck\Db\CardMapper;
 use OCA\Deck\NoPermissionException;
@@ -83,9 +84,22 @@ class TextContextProviderTest extends TestCase {
 		// false, so a read-only user must be reported as read-only rather than
 		// having the session request fail entirely
 		$this->permissionService->method('checkPermission')
-			->willThrowException(new NoPermissionException('Permission denied'));
+			->willReturnCallback(fn ($mapper, $id, $permission, $userId) => match ($permission) {
+				Acl::PERMISSION_READ => true,
+				default => throw new NoPermissionException('Permission denied'),
+			});
 
 		$this->assertTrue($this->provider->isReadOnly());
+	}
+
+	public function testIsReadOnlyPropagatesWhenReadPermissionDenied(): void {
+		// Revoked share or deleted card: a denied read is not "read-only",
+		// the request must fail instead of degrading to a read-only session.
+		$this->permissionService->method('checkPermission')
+			->willThrowException(new NoPermissionException('Permission denied'));
+
+		$this->expectException(NoPermissionException::class);
+		$this->provider->isReadOnly();
 	}
 
 	public function testIsNotReadOnlyWhenEditPermissionGranted(): void {
@@ -96,7 +110,10 @@ class TextContextProviderTest extends TestCase {
 
 	public function testPrepareSessionIsReadOnlyWhenEditPermissionDenied(): void {
 		$this->permissionService->method('checkPermission')
-			->willThrowException(new NoPermissionException('Permission denied'));
+			->willReturnCallback(fn ($mapper, $id, $permission, $userId) => match ($permission) {
+				Acl::PERMISSION_READ => true,
+				default => throw new NoPermissionException('Permission denied'),
+			});
 
 		$session = $this->provider->prepareSession();
 		$this->assertTrue($session->readOnly);
