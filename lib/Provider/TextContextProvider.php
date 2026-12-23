@@ -76,14 +76,20 @@ class TextContextProvider implements IContext {
 	#[\Override]
 	public function isReadOnly(): bool {
 		// A denied read is not "read-only": revoked share or deleted card
-		// must keep failing, so let the exception propagate.
-		$this->permissionService->checkPermission($this->cardMapper, $this->cardId, Acl::PERMISSION_READ, $this->userId);
+		// must keep failing. This runs under Text's controllers, so deny
+		// through the public OCP contract rather than Deck exceptions.
 		try {
-			$this->permissionService->checkPermission($this->cardMapper, $this->cardId, Acl::PERMISSION_EDIT, $this->userId);
+			if (!$this->permissionService->checkPermission($this->cardMapper, $this->cardId, Acl::PERMISSION_READ, $this->userId)) {
+				throw new NotPermittedException('No read permission for card');
+			}
+		} catch (NoPermissionException|DoesNotExistException $e) {
+			throw new NotPermittedException($e->getMessage(), 0, $e);
+		}
+		try {
+			return !$this->permissionService->checkPermission($this->cardMapper, $this->cardId, Acl::PERMISSION_EDIT, $this->userId);
 		} catch (NoPermissionException) {
 			return true;
 		}
-		return false;
 	}
 
 	#[\Override]
