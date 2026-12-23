@@ -95,10 +95,12 @@ class TextContextProviderTest extends TestCase {
 	public function testIsReadOnlyPropagatesWhenReadPermissionDenied(): void {
 		// Revoked share or deleted card: a denied read is not "read-only",
 		// the request must fail instead of degrading to a read-only session.
+		// isReadOnly() runs under Text's controllers, so the denial must
+		// surface through the public OCP exception contract.
 		$this->permissionService->method('checkPermission')
 			->willThrowException(new NoPermissionException('Permission denied'));
 
-		$this->expectException(NoPermissionException::class);
+		$this->expectException(NotPermittedException::class);
 		$this->provider->isReadOnly();
 	}
 
