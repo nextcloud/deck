@@ -410,6 +410,7 @@
     "Click to expand description" : "Feu clic per ampliar la descripció",
     "Click to expand comment" : "Feu clic per ampliar el comentari",
     "Create card" : "Crea una targeta",
+    "The card was created, but could not be marked as done." : "S'ha creat la targeta, però no s'ha pogut marcar com a feta.",
     "Create a new card" : "Crea una nova targeta",
     "Card title" : "Títol de la targeta",
     "Creating the new card …" : "S'està creant la targeta nova…",

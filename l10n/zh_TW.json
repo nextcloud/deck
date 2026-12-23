@@ -410,6 +410,7 @@
     "Click to expand description" : "點擊展開描述",
     "Click to expand comment" : "點擊展開留言",
     "Create card" : "建立卡片",
+    "The card was created, but could not be marked as done." : "卡片已建立，但無法被標記為已完成。",
     "Create a new card" : "建立新卡片",
     "Card title" : "卡片標題",
     "Creating the new card …" : "正在建立新卡片⋯⋯",
