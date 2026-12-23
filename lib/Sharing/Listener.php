@@ -147,13 +147,17 @@ class Listener {
 		$user = $mount->getUser();
 		$uid = $user->getUID();
 		try {
+			$rootCacheEntry = $share->getNodeCacheEntry();
+			if ($rootCacheEntry === null) {
+				throw new \RuntimeException('Could not resolve the mount point without the share node cache entry');
+			}
 			$storage = $this->getHomeStorage($user);
 			$attachmentFolder = $this->getUsableAttachmentFolder($storage, $this->configService->getAttachmentFolder($uid));
 			$this->ensureFolderExists($storage, $attachmentFolder);
 			$target = substr_replace($share->getTarget(), $attachmentFolder, 0, strlen(DeckShareProvider::DECK_FOLDER_PLACEHOLDER));
 			// The root folder as attachment folder results in "//file.txt"
 			$target = Filesystem::normalizePath($target);
-			$target = $this->getUniqueTarget($storage, $user, $target, $share->getNodeId());
+			$target = $this->getUniqueTarget($storage, $user, $target, $share->getNodeId(), $mount->getMountProvider());
 			// The share storage uses the target of the share as its mount point
 			$oldMountPoint = $mount->getMountPoint();
 			$share->setTarget($target);
@@ -170,9 +174,10 @@ class Listener {
 			}
 
 			// A partial path setup adds authoritative mounts without rewriting the
-			// mount index; drop the stale placeholder entry so the next lookup falls
-			// back to a full setup that rebuilds it from the resolved target.
+			// mount index; replace the stale placeholder entry so the next lookup
+			// finds the share at its resolved target.
 			if ($oldMountPoint !== $mount->getMountPoint()) {
+				$this->userMountCache->addMount($user, $mount->getMountPoint(), $rootCacheEntry, $mount->getMountProvider(), $mount->getMountId());
 				$this->userMountCache->removeMount($oldMountPoint, $user);
 			}
 		} catch (\Throwable $e) {
@@ -185,7 +190,11 @@ class Listener {
 
 	private function getHomeStorage(IUser $user): IStorage {
 		$homeMount = $this->mountManager->getAll()['/' . $user->getUID() . '/'] ?? $this->mountProviderCollection->getHomeMountForUser($user);
-		return $homeMount->getStorage();
+		$storage = $homeMount->getStorage();
+		if ($storage === null) {
+			throw new \RuntimeException('Could not get the home storage of user ' . $user->getUID());
+		}
+		return $storage;
 	}
 
 	/**
@@ -200,8 +209,12 @@ class Listener {
 				continue;
 			}
 			$path .= '/' . $segment;
-			if (!$storage->is_dir('files' . $path) && !$storage->mkdir('files' . $path)) {
+			$internalPath = 'files' . $path;
+			if (!$storage->is_dir($internalPath) && !$storage->mkdir($internalPath)) {
 				throw new \RuntimeException('Could not create attachment folder ' . $path);
+			}
+			if (!$storage->getCache()->inCache($internalPath)) {
+				$storage->getUpdater()->update($internalPath);
 			}
 		}
 	}
@@ -226,9 +239,9 @@ class Listener {
 
 	/**
 	 * Like ShareTargetValidator::generateUniqueTarget() of files_sharing, without setting up the file system.
-	 * Any cached mount of another node is a conflict, regardless of its mount provider.
+	 * A cached mount of the same node is only non-conflicting when it comes from the same mount provider.
 	 */
-	private function getUniqueTarget(IStorage $storage, IUser $user, string $target, int $nodeId): string {
+	private function getUniqueTarget(IStorage $storage, IUser $user, string $target, int $nodeId, string $mountProvider): string {
 		// The home mount is not set up yet when the share mounts of another user are updated
 		$cache = $storage->getCache();
 		$pathInfo = pathinfo($target);
@@ -238,7 +251,7 @@ class Listener {
 		for ($i = 2; ; $i++) {
 			$mount = $this->userMountCache->getMountAtPath($user, '/' . $user->getUID() . '/files' . $uniqueTarget . '/');
 			if (!$cache->inCache('files' . $uniqueTarget)
-				&& ($mount === null || $mount->getRootId() === $nodeId)
+				&& ($mount === null || ($mount->getRootId() === $nodeId && $mount->getMountProvider() === $mountProvider))
 				&& ($this->resolvedTargets[$user->getUID()][$uniqueTarget] ?? $nodeId) === $nodeId) {
 				$this->resolvedTargets[$user->getUID()][$uniqueTarget] = $nodeId;
 				return $uniqueTarget;
