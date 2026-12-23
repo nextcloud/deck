@@ -5,6 +5,13 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## 1.19.4
+
+### Fixed
+* fix(sharing): handle email array in share search by @benjaminfrueh in https://github.com/nextcloud/deck/pull/8848
+* fix(settings): save group limit when selecting groups by @benjaminfrueh in https://github.com/nextcloud/deck/pull/8879
+* fix(ui): keep due date actions in the card details row and use visible labels for multi-selects by @blizzz in https://github.com/nextcloud/deck/pull/8541
+
 ## 1.19.3
 
 ### Added
