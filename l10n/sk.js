@@ -412,6 +412,7 @@ OC.L10N.register(
     "Click to expand description" : "Kliknutím rozbalíte popis",
     "Click to expand comment" : "Kliknutím rozbalíte komentár",
     "Create card" : "Vytvoriť kartu",
+    "The card was created, but could not be marked as done." : "Kartu sa podarilo vytvoriť, ale nepodarilo sa ju označiť ako dokončenú.",
     "Create a new card" : "Vytvoriť novú kartu",
     "Card title" : "Názov karty",
     "Creating the new card …" : "Vytvára sa nová karta…",
