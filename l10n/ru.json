@@ -410,6 +410,7 @@
     "Click to expand description" : "Нажмите, чтобы развернуть описание",
     "Click to expand comment" : "Нажмите, чтобы развернуть комментарий",
     "Create card" : "Создать карточку",
+    "The card was created, but could not be marked as done." : "Карточка создана, но отметить её выполненной не удалось.",
     "Create a new card" : "Создать карточку",
     "Card title" : "Заголовок карточки",
     "Creating the new card …" : "Создание карточки…",
