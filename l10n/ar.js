@@ -412,6 +412,7 @@ OC.L10N.register(
     "Click to expand description" : "إضعط للتوسّع في الوصف",
     "Click to expand comment" : "إضغط للتوسع في الملاحظات",
     "Create card" : "أنشى بطاقة ",
+    "The card was created, but could not be marked as done." : "أُنشئت البطاقة، لكن تعذّر تمييزها كمنتهية.",
     "Create a new card" : "أنشى بطاقة جديدة ",
     "Card title" : "عنوان البطاقة ",
     "Creating the new card …" : "جارٍ إنشاء البطاقة الجديدة …",

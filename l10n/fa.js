@@ -412,6 +412,7 @@ OC.L10N.register(
     "Click to expand description" : "برای مشاهده توضیحات کلیک کنید",
     "Click to expand comment" : "برای مشاهده نظر کلیک کنید",
     "Create card" : "ایجاد کارت",
+    "The card was created, but could not be marked as done." : "کارت ایجاد شد، اما علامت‌گذاری آن به عنوان انجام‌شده ممکن نبود.",
     "Create a new card" : "ایجاد کارت جدید",
     "Card title" : "عنوان کارت",
     "Creating the new card …" : "در حال ایجاد کارت جدید …",

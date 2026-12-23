@@ -412,6 +412,7 @@ OC.L10N.register(
     "Click to expand description" : "Clique para expandir a descrição",
     "Click to expand comment" : "Clique para expandir o comentário",
     "Create card" : "Criar cartão",
+    "The card was created, but could not be marked as done." : "O cartão foi criado, mas não foi possível marcá-lo como concluído.",
     "Create a new card" : "Criar um novo cartão",
     "Card title" : "Título do cartão",
     "Creating the new card …" : "Criando o novo cartão …",
