@@ -16,6 +16,7 @@ use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Files\Config\IMountProviderCollection;
 use OCP\Files\Config\IUserMountCache;
 use OCP\Files\Mount\IMountManager;
+use OCP\Files\Storage\IStorage;
 use OCP\IUser;
 use OCP\Server;
 use OCP\Share\Events\BeforeShareCreatedEvent;
@@ -146,11 +147,13 @@ class Listener {
 		$user = $mount->getUser();
 		$uid = $user->getUID();
 		try {
-			$attachmentFolder = $this->getUsableAttachmentFolder($user, $this->configService->getAttachmentFolder($uid));
-			$target = str_replace(DeckShareProvider::DECK_FOLDER_PLACEHOLDER, $attachmentFolder, $share->getTarget());
+			$storage = $this->getHomeStorage($user);
+			$attachmentFolder = $this->getUsableAttachmentFolder($storage, $this->configService->getAttachmentFolder($uid));
+			$this->ensureFolderExists($storage, $attachmentFolder);
+			$target = substr_replace($share->getTarget(), $attachmentFolder, 0, strlen(DeckShareProvider::DECK_FOLDER_PLACEHOLDER));
 			// The root folder as attachment folder results in "//file.txt"
 			$target = Filesystem::normalizePath($target);
-			$target = $this->getUniqueTarget($user, $target, $share->getNodeId());
+			$target = $this->getUniqueTarget($storage, $user, $target, $share->getNodeId());
 			// The share storage uses the target of the share as its mount point
 			$oldMountPoint = $mount->getMountPoint();
 			$share->setTarget($target);
@@ -173,8 +176,33 @@ class Listener {
 				$this->userMountCache->removeMount($oldMountPoint, $user);
 			}
 		} catch (\Throwable $e) {
-			// files_sharing skips the whole share mount on exceptions
+			// files_sharing skips the whole share mount on exceptions. A failure
+			// mid-loop can leave grouped shares partially moved; the state
+			// converges at the next share setup, so we only log.
 			$this->logger->warning('Could not resolve the mount point of deck share ' . $share->getId(), ['exception' => $e]);
+		}
+	}
+
+	private function getHomeStorage(IUser $user): IStorage {
+		$homeMount = $this->mountManager->getAll()['/' . $user->getUID() . '/'] ?? $this->mountProviderCollection->getHomeMountForUser($user);
+		return $homeMount->getStorage();
+	}
+
+	/**
+	 * The normal flow creates the attachment folder in overwriteMountPoint();
+	 * do the same here so ShareTargetValidator does not see a missing parent
+	 * on the next share refresh and relocate the share, undoing the resolution.
+	 */
+	private function ensureFolderExists(IStorage $storage, string $folder): void {
+		$path = '';
+		foreach (explode('/', trim($folder, '/')) as $segment) {
+			if ($segment === '') {
+				continue;
+			}
+			$path .= '/' . $segment;
+			if (!$storage->is_dir('files' . $path) && !$storage->mkdir('files' . $path)) {
+				throw new \RuntimeException('Could not create attachment folder ' . $path);
+			}
 		}
 	}
 
@@ -183,9 +211,8 @@ class Listener {
 	 * sibling name the folder can actually occupy before a target under it is
 	 * persisted.
 	 */
-	private function getUsableAttachmentFolder(IUser $user, string $folder): string {
-		$homeMount = $this->mountManager->getAll()['/' . $user->getUID() . '/'] ?? $this->mountProviderCollection->getHomeMountForUser($user);
-		$cache = $homeMount->getStorage()->getCache();
+	private function getUsableAttachmentFolder(IStorage $storage, string $folder): string {
+		$cache = $storage->getCache();
 
 		$uniqueFolder = $folder;
 		for ($i = 2; ; $i++) {
@@ -201,10 +228,9 @@ class Listener {
 	 * Like ShareTargetValidator::generateUniqueTarget() of files_sharing, without setting up the file system.
 	 * Any cached mount of another node is a conflict, regardless of its mount provider.
 	 */
-	private function getUniqueTarget(IUser $user, string $target, int $nodeId): string {
+	private function getUniqueTarget(IStorage $storage, IUser $user, string $target, int $nodeId): string {
 		// The home mount is not set up yet when the share mounts of another user are updated
-		$homeMount = $this->mountManager->getAll()['/' . $user->getUID() . '/'] ?? $this->mountProviderCollection->getHomeMountForUser($user);
-		$cache = $homeMount->getStorage()->getCache();
+		$cache = $storage->getCache();
 		$pathInfo = pathinfo($target);
 		$extension = isset($pathInfo['extension']) ? '.' . $pathInfo['extension'] : '';
 
