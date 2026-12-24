@@ -38,6 +38,7 @@ OC.L10N.register(
     "Update" : "Update",
     "Description" : "Beschreiwung",
     "Shared with you" : "Mat dir gedeelt",
+    "Leave" : "Verloossen",
     "Advanced options" : "Erweidert Astellungen",
     "Clone" : "Klonen",
     "Export" : "Exportéieren",
