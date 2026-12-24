@@ -92,6 +92,7 @@ OC.L10N.register(
     "(group)" : "(grupo)",
     "All boards" : "Todos los Tableros",
     "Shared with you" : "Compartido con usted",
+    "Leave" : "Abandonar",
     "An error occurred" : "Ocurrió un error",
     "Board details" : "Detalles del tablero",
     "Edit board" : "Editar Tablero",

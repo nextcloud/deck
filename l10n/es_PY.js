@@ -50,6 +50,7 @@ OC.L10N.register(
     "(group)" : "(grupo)",
     "Archived boards" : "Tableros archivados",
     "Shared with you" : "Compartido con usted",
+    "Leave" : "Abandonar",
     "An error occurred" : "Se presentó un error",
     "Board details" : "Detalles del tablero",
     "Edit board" : "Editar el tablero",
