@@ -259,6 +259,7 @@ OC.L10N.register(
     "No reminder" : "Sin recordatorio",
     "Are you sure you want to delete the board {title}? This will delete all the data of this board including archived cards." : "¿Estás seguro de que quieres eliminar el tablero {title}? Esto eliminará todos los datos de este tablero, incluidas las tarjetas archivadas.",
     "Delete the board?" : "¿Eliminar el tablero?",
+    "Leave" : "Salir",
     "An error occurred" : "Se produjo un error",
     "Board details" : "Detalles del tablero",
     "Edit board" : "Editar el tablero",

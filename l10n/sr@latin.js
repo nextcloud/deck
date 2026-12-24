@@ -51,6 +51,7 @@ OC.L10N.register(
     "Export" : "Izvezi",
     "Close" : "Zatvori",
     "Due date" : "Rok",
+    "Modified" : "Izmenjeno",
     "Share" : "Podeli",
     "seconds ago" : "pre nekoliko sekundi"
 },

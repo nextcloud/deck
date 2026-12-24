@@ -170,6 +170,7 @@ OC.L10N.register(
     "Shared with you" : "Compartido con usted",
     "Cancel edit" : "Cancelar edición",
     "No reminder" : "Sin recordatorio",
+    "Leave" : "Abandonar",
     "An error occurred" : "Ha ocurrido un error",
     "Board details" : "Detalles del tablero",
     "Edit board" : "Editar el tablero",
