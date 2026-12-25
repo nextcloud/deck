@@ -153,10 +153,10 @@ class ConfigService {
 			throw new FederationDisabledException();
 		}
 		// @TODO fine tune these config values to respect incoming and outgoing federation separately
-		if ($this->config->getAppValue('files_sharing', 'outgoing_server2server_share_enabled', 'no') !== 'yes') {
+		if ($this->config->getAppValue('files_sharing', 'outgoing_server2server_share_enabled', 'yes') !== 'yes') {
 			throw new FederationDisabledException();
 		}
-		if ($this->config->getAppValue('files_sharing', 'incoming_server2server_share_enabled', 'no') !== 'yes') {
+		if ($this->config->getAppValue('files_sharing', 'incoming_server2server_share_enabled', 'yes') !== 'yes') {
 			throw new FederationDisabledException();
 		}
 	}
