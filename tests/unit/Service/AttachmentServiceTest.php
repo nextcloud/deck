@@ -29,6 +29,7 @@ namespace OCA\Deck\Service;
 use OCA\Deck\Activity\ActivityManager;
 use OCA\Deck\AppInfo\Application;
 use OCA\Deck\Cache\AttachmentCacheHelper;
+use OCA\Deck\Cron\ScanFederatedAttachment;
 use OCA\Deck\Db\Acl;
 use OCA\Deck\Db\Attachment;
 use OCA\Deck\Db\AttachmentMapper;
@@ -37,10 +38,14 @@ use OCA\Deck\Db\ChangeHelper;
 use OCA\Deck\InvalidAttachmentType;
 use OCA\Deck\NoPermissionException;
 use OCA\Deck\NotFoundException;
+use OCA\Deck\Sharing\RemoteShareHelper;
 use OCA\Deck\Validators\AttachmentServiceValidator;
 use OCP\AppFramework\Http\Response;
+use OCP\BackgroundJob\IJobList;
 use OCP\EventDispatcher\Event;
 use OCP\EventDispatcher\IEventDispatcher;
+use OCP\Federation\ICloudId;
+use OCP\Federation\ICloudIdManager;
 use OCP\IL10N;
 use OCP\IUserManager;
 use OCP\Log\Audit\CriticalActionPerformedEvent;
@@ -105,6 +110,16 @@ class AttachmentServiceTest extends TestCase {
 	private IEventDispatcher&MockObject $eventDispatcher;
 	/** @var list<CriticalActionPerformedEvent> */
 	private array $auditEvents = [];
+	/** @var RemoteShareHelper|MockObject */
+	private $remoteShareHelper;
+	/**
+	 * @var ICloudIdManager|MockObject
+	 */
+	private $cloudIdManager;
+	/**
+	 * @var IJobList|MockObject
+	 */
+	private $jobList;
 
 	public function setUp(): void {
 		parent::setUp();
@@ -123,6 +138,9 @@ class AttachmentServiceTest extends TestCase {
 		$this->application = $this->createMock(Application::class);
 		$this->attachmentCacheHelper = $this->createMock(AttachmentCacheHelper::class);
 		$this->activityManager = $this->createMock(ActivityManager::class);
+		$this->remoteShareHelper = $this->createMock(RemoteShareHelper::class);
+		$this->cloudIdManager = $this->createMock(ICloudIdManager::class);
+		$this->jobList = $this->createMock(IJobList::class);
 
 		$this->appContainer->expects($this->exactly(2))
 			->method('get')
@@ -161,6 +179,9 @@ class AttachmentServiceTest extends TestCase {
 			$this->activityManager,
 			$this->attachmentServiceValidator,
 			$this->eventDispatcher,
+			$this->remoteShareHelper,
+			$this->cloudIdManager,
+			$this->jobList,
 		);
 	}
 
@@ -186,7 +207,24 @@ class AttachmentServiceTest extends TestCase {
 		$application->expects($this->any())
 			->method('getContainer')
 			->willReturn($appContainer);
-		$attachmentService = new AttachmentService($this->configService, $this->attachmentMapper, $this->cardMapper, $this->userManager, $this->changeHelper, $this->permissionService, $application, $this->attachmentCacheHelper, $this->userId, $this->l10n, $this->activityManager, $this->attachmentServiceValidator, $this->eventDispatcher);
+		$attachmentService = new AttachmentService(
+			$this->configService,
+			$this->attachmentMapper,
+			$this->cardMapper,
+			$this->userManager,
+			$this->changeHelper,
+			$this->permissionService,
+			$application,
+			$this->attachmentCacheHelper,
+			$this->userId,
+			$this->l10n,
+			$this->activityManager,
+			$this->attachmentServiceValidator,
+			$this->eventDispatcher,
+			$this->remoteShareHelper,
+			$this->cloudIdManager,
+			$this->jobList,
+		);
 		$attachmentService->registerAttachmentService('custom', MyAttachmentService::class);
 		$this->assertEquals($fileServiceMock, $attachmentService->getService('deck_file'));
 		$this->assertEquals(MyAttachmentService::class, get_class($attachmentService->getService('custom')));
@@ -211,7 +249,24 @@ class AttachmentServiceTest extends TestCase {
 			->method('getContainer')
 			->willReturn($appContainer);
 
-		$attachmentService = new AttachmentService($this->configService, $this->attachmentMapper, $this->cardMapper, $this->userManager, $this->changeHelper, $this->permissionService, $application, $this->attachmentCacheHelper, $this->userId, $this->l10n, $this->activityManager, $this->attachmentServiceValidator, $this->eventDispatcher);
+		$attachmentService = new AttachmentService(
+			$this->configService,
+			$this->attachmentMapper,
+			$this->cardMapper,
+			$this->userManager,
+			$this->changeHelper,
+			$this->permissionService,
+			$application,
+			$this->attachmentCacheHelper,
+			$this->userId,
+			$this->l10n,
+			$this->activityManager,
+			$this->attachmentServiceValidator,
+			$this->eventDispatcher,
+			$this->remoteShareHelper,
+			$this->cloudIdManager,
+			$this->jobList,
+		);
 		$attachmentService->registerAttachmentService('custom', MyAttachmentService::class);
 		$attachmentService->getService('deck_file_invalid');
 	}
@@ -332,6 +387,104 @@ class AttachmentServiceTest extends TestCase {
 		]);
 		$this->assertEquals($expected, $actual);
 		$this->assertAuditOperations(['deck.attachment.created']);
+	}
+
+	/**
+	 * @dataProvider accessTokenProvider
+	 */
+	public function testAcceptRemoteAttachment(?string $accessToken): void {
+		$this->mockPermission(Acl::PERMISSION_EDIT);
+		$this->cardMapper->expects($this->once())->method('findBoardId')->with(123)->willReturn(42);
+		$this->permissionService->expects($this->once())->method('userCanShareBoard')->with(42, 'receiver')->willReturn(true);
+		$this->permissionService->expects($this->once())->method('getUserId')->willReturn('sender@remote.example');
+		$this->permissionService->expects($this->once())->method('getAccessToken')->willReturn($accessToken);
+		$this->cloudIdManager->expects($this->once())->method('isValidCloudId')->with('sender@remote.example')->willReturn(true);
+		$cloudId = $this->createMock(ICloudId::class);
+		$cloudId->expects($this->once())->method('getRemote')->willReturn('remote.example');
+		$this->cloudIdManager->expects($this->once())->method('resolveCloudId')->with('sender@remote.example')->willReturn($cloudId);
+		$share = new class {
+			public function getId(): int {
+				return 456;
+			}
+			public function getUser(): string {
+				return 'share-owner';
+			}
+		};
+		$this->remoteShareHelper->expects($this->once())->method('ensureAcceptRemoteShare')
+			->with('share-token', 'remote.example', 'receiver')->willReturn($share);
+		$this->jobList->expects($this->once())->method('add')->with(ScanFederatedAttachment::class, [
+			'cardId' => 123,
+			'shareId' => 456,
+			'userId' => 'share-owner',
+			'accessToken' => $accessToken,
+		]);
+
+		$this->attachmentService->acceptRemoteAttachment(123, 'share-token', 'receiver');
+	}
+
+	public function accessTokenProvider(): array {
+		return [['access-token'], [null]];
+	}
+
+	public function testAcceptRemoteAttachmentWithoutEditPermission(): void {
+		$this->permissionService->expects($this->once())->method('checkPermission')
+			->with($this->cardMapper, 123, Acl::PERMISSION_EDIT)
+			->willThrowException(new NoPermissionException('Permission denied'));
+		$this->cardMapper->expects($this->never())->method('findBoardId');
+		$this->remoteShareHelper->expects($this->never())->method('ensureAcceptRemoteShare');
+		$this->jobList->expects($this->never())->method('add');
+		$this->expectException(NoPermissionException::class);
+		$this->expectExceptionMessage('Permission denied');
+
+		$this->attachmentService->acceptRemoteAttachment(123, 'share-token', 'receiver');
+	}
+
+	public function testAcceptRemoteAttachmentWithoutSharePermission(): void {
+		$this->mockPermission(Acl::PERMISSION_EDIT);
+		$this->cardMapper->expects($this->once())->method('findBoardId')->with(123)->willReturn(42);
+		$this->permissionService->expects($this->once())->method('userCanShareBoard')->with(42, 'receiver')->willReturn(false);
+		$this->permissionService->expects($this->never())->method('getUserId');
+		$this->cloudIdManager->expects($this->never())->method('isValidCloudId');
+		$this->remoteShareHelper->expects($this->never())->method('ensureAcceptRemoteShare');
+		$this->jobList->expects($this->never())->method('add');
+		$this->expectException(NoPermissionException::class);
+		$this->expectExceptionMessage('Permission denied for remote attachment');
+
+		$this->attachmentService->acceptRemoteAttachment(123, 'share-token', 'receiver');
+	}
+
+	public function testAcceptRemoteAttachmentWithNonFederatedUser(): void {
+		$this->mockPermission(Acl::PERMISSION_EDIT);
+		$this->cardMapper->expects($this->once())->method('findBoardId')->with(123)->willReturn(42);
+		$this->permissionService->expects($this->once())->method('userCanShareBoard')->with(42, 'receiver')->willReturn(true);
+		$this->permissionService->expects($this->once())->method('getUserId')->willReturn('local-user');
+		$this->cloudIdManager->expects($this->once())->method('isValidCloudId')->with('local-user')->willReturn(false);
+		$this->cloudIdManager->expects($this->never())->method('resolveCloudId');
+		$this->remoteShareHelper->expects($this->never())->method('ensureAcceptRemoteShare');
+		$this->jobList->expects($this->never())->method('add');
+		$this->expectException(NoPermissionException::class);
+		$this->expectExceptionMessage('Only federated user is allowed');
+
+		$this->attachmentService->acceptRemoteAttachment(123, 'share-token', 'receiver');
+	}
+
+	public function testAcceptRemoteAttachmentWhenRemoteShareFails(): void {
+		$this->mockPermission(Acl::PERMISSION_EDIT);
+		$this->cardMapper->expects($this->once())->method('findBoardId')->with(123)->willReturn(42);
+		$this->permissionService->expects($this->once())->method('userCanShareBoard')->with(42, 'receiver')->willReturn(true);
+		$this->permissionService->expects($this->once())->method('getUserId')->willReturn('sender@remote.example');
+		$this->cloudIdManager->expects($this->once())->method('isValidCloudId')->with('sender@remote.example')->willReturn(true);
+		$cloudId = $this->createMock(ICloudId::class);
+		$cloudId->expects($this->once())->method('getRemote')->willReturn('remote.example');
+		$this->cloudIdManager->expects($this->once())->method('resolveCloudId')->with('sender@remote.example')->willReturn($cloudId);
+		$this->remoteShareHelper->expects($this->once())->method('ensureAcceptRemoteShare')
+			->with('share-token', 'remote.example', 'receiver')->willThrowException(new \RuntimeException('Share unavailable'));
+		$this->permissionService->expects($this->never())->method('getAccessToken');
+		$this->jobList->expects($this->never())->method('add');
+		$this->expectException(\RuntimeException::class);
+		$this->expectExceptionMessage('Share unavailable');
+
+		$this->attachmentService->acceptRemoteAttachment(123, 'share-token', 'receiver');
 	}
 
 	public function testDisplay() {
