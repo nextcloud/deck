@@ -3,7 +3,18 @@
   - SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <template>
-	<span>
+	<Container
+		tag="span"
+		class="board-drop-target"
+		:class="{ 'board-drop-target--active': draggingOver }"
+		behaviour="drop-zone"
+		nonDragAreaSelector="*"
+		:shouldAcceptDrop="shouldAcceptCard"
+		:shouldAnimateDrop="() => false"
+		@dragEnter="draggingOver = true"
+		@dragLeave="draggingOver = false"
+		@dragEnd="draggingOver = false"
+		@drop="onDropCard">
 		<NcAppNavigationItem
 			v-if="!editing"
 			:name="!deleted ? board.title : undoText"
@@ -207,7 +218,7 @@
 				</NcButton>
 			</form>
 		</div>
-	</span>
+	</Container>
 </template>
 
 <script>
@@ -217,7 +228,8 @@ import { emit } from '@nextcloud/event-bus'
 import { loadState } from '@nextcloud/initial-state'
 import { NcActionButton, NcAppNavigationIconBullet, NcAppNavigationItem, NcButton, NcColorPicker, NcLoadingIcon, NcTextField } from '@nextcloud/vue'
 import { vOnClickOutside } from '@vueuse/components'
-import { mapActions } from 'pinia'
+import { mapActions, mapState } from 'pinia'
+import { Container } from 'vue3-smooth-dnd'
 import AccountIcon from 'vue-material-design-icons/AccountOutline.vue'
 import ArchiveIcon from 'vue-material-design-icons/ArchiveOutline.vue'
 import BellOffOutlineIcon from 'vue-material-design-icons/BellOffOutline.vue'
@@ -239,12 +251,14 @@ import logger from '../../logger.js'
 import isTouchDevice from '../../mixins/isTouchDevice.js'
 import { useBoardStore } from '../../stores/board.js'
 import { useSettingsStore } from '../../stores/settings.js'
+import { useStackStore } from '../../stores/stack.js'
 
 const canCreateState = loadState('deck', 'canCreate')
 
 export default {
 	name: 'AppNavigationBoard',
 	components: {
+		Container,
 		NcAppNavigationIconBullet,
 		NcAppNavigationItem,
 		NcColorPicker,
@@ -289,6 +303,7 @@ export default {
 
 	data() {
 		return {
+			draggingOver: false,
 			classes: [],
 			deleted: false,
 			loading: false,
@@ -308,6 +323,8 @@ export default {
 	},
 
 	computed: {
+		...mapState(useBoardStore, ['boardById']),
+		...mapState(useStackStore, ['stackById']),
 		getColor() {
 			if (this.editColor !== '') {
 				return this.editColor
@@ -368,6 +385,33 @@ export default {
 
 	methods: {
 		...mapActions(useBoardStore, ['cloneBoard', 'archiveBoard', 'unarchiveBoard', 'removeBoard', 'updateBoard']),
+		shouldAcceptCard({ groupName }, card) {
+			// Overview cards include boardId; cards loaded through a list only have stackId.
+			// In that case, resolve the source board through the list.
+			const sourceBoardId = card?.boardId ?? this.stackById(card?.stackId)?.boardId
+			const sourceBoard = this.boardById(sourceBoardId)
+			// The 'stack' drag group contains cards. Moving requires edit access on both boards.
+			return groupName === 'stack'
+				&& !!sourceBoard?.permissions?.PERMISSION_EDIT
+				&& !sourceBoard.archived
+				&& !card.archived
+				&& !card.deletedAt
+				// this.board is the sidebar destination, which must differ from the source.
+				&& sourceBoardId !== this.board.id
+				&& !!this.board.permissions?.PERMISSION_EDIT
+				&& !this.board.archived
+				&& !this.board.deletedAt
+				&& !this.deleted
+				&& !this.editing
+		},
+
+		onDropCard({ addedIndex, payload }) {
+			this.draggingOver = false
+			if (addedIndex !== null && this.shouldAcceptCard({ groupName: 'stack' }, payload)) {
+				emit('deck:card:show-move-dialog', { card: payload, targetBoardId: this.board.id })
+			}
+		},
+
 		toggleDefaultBoard() {
 			if (this.isDefaultBoard) {
 				localStorage.removeItem('deck.defaultBoardId')
@@ -549,6 +593,16 @@ export default {
 </script>
 
 <style lang="scss" scoped>
+	.board-drop-target {
+		display: block;
+
+		&--active :deep(.app-navigation-entry-link) {
+			background-color: var(--color-primary-element-light);
+			outline: 2px solid var(--color-primary-element);
+			outline-offset: -2px;
+		}
+	}
+
 	.board-edit {
 		margin-inline-start: calc(var(--default-clickable-area) / 2);
 		order: 1;
