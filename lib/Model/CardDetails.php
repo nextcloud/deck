@@ -53,6 +53,11 @@ class CardDetails extends Card {
 	}
 
 	private function getDueStatus(): int {
+		// Completed cards are never due, regardless of their due date
+		if ($this->getDone() !== null) {
+			return static::DUEDATE_FUTURE;
+		}
+
 		$diffDays = $this->getDaysUntilDue();
 		if ($diffDays === null || $diffDays > 1) {
 			return static::DUEDATE_FUTURE;
