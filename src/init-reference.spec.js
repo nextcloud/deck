@@ -4,21 +4,27 @@
  */
 
 import { beforeEach, describe, expect, it, jest } from '@jest/globals'
-import { registerWidget } from '@nextcloud/vue'
+import { registerCustomPickerElement, registerWidget } from '@nextcloud/vue'
 import { createPinia, disposePinia } from 'pinia'
 import { createApp } from 'vue'
 
 import './init-reference.js'
 
 jest.mock('@nextcloud/l10n', () => ({ translate: jest.fn(), translatePlural: jest.fn() }))
-jest.mock('@nextcloud/vue', () => ({ registerWidget: jest.fn(), registerCustomPickerElement: jest.fn() }), { virtual: true })
+jest.mock('@nextcloud/vue', () => ({
+	registerWidget: jest.fn(),
+	registerCustomPickerElement: jest.fn(),
+	NcCustomPickerRenderResult: jest.fn(),
+}), { virtual: true })
 jest.mock('./shared-init.js', () => ({}))
 jest.mock('./views/BoardReferenceWidget.vue', () => ({}))
+jest.mock('./views/CreateNewCardCustomPicker.vue', () => ({}))
 jest.mock('vue', () => ({ createApp: jest.fn() }))
 jest.mock('pinia', () => ({ createPinia: jest.fn(), disposePinia: jest.fn() }))
 
 const [, render, destroy] = registerWidget.mock.calls.find(([type]) => type === 'deck-board')
 const props = { richObjectType: 'deck-board', richObject: { board: { id: 7 } }, accessible: true, interactive: true }
+const [, renderCardPicker] = registerCustomPickerElement.mock.calls.find(([id]) => id === 'create-new-deck-card')
 
 beforeEach(() => {
 	createApp.mockReset()
@@ -29,7 +35,7 @@ beforeEach(() => {
 	createApp.mockImplementation(() => ({
 		use: jest.fn(),
 		directive: jest.fn(),
-		mount: jest.fn(),
+		mount: jest.fn(() => ({})),
 		unmount: jest.fn(),
 		config: { globalProperties: {} },
 	}))
@@ -121,5 +127,39 @@ describe('board reference widget registration', () => {
 		})
 		expect(() => destroy(element)).toThrow('Unmount failed')
 		expect(disposePinia).toHaveBeenCalledTimes(1)
+	})
+})
+
+describe('card picker registration', () => {
+	const cardPickerProps = (contextText) => ({ providerId: 'create-new-deck-card', accessible: false, contextText })
+	const titleGivenToThePicker = () => createApp.mock.calls[0][1].title
+
+	it('starts the card with the text the picker was opened for', async () => {
+		await renderCardPicker({}, cardPickerProps('Send the press kit to our partners'))
+		expect(createApp).toHaveBeenCalledWith(expect.anything(), {
+			providerId: 'create-new-deck-card',
+			accessible: false,
+			title: 'Send the press kit to our partners',
+		})
+	})
+
+	it('makes one trimmed line of the text', async () => {
+		await renderCardPicker({}, cardPickerProps('  Send the press kit\n to our   partners '))
+		expect(titleGivenToThePicker()).toBe('Send the press kit to our partners')
+	})
+
+	it('cuts the text to the longest title a card can have', async () => {
+		await renderCardPicker({}, cardPickerProps('a'.repeat(300)))
+		expect(titleGivenToThePicker()).toBe('a'.repeat(255))
+	})
+
+	it('does not cut an emoji in half at the limit', async () => {
+		await renderCardPicker({}, cardPickerProps('a'.repeat(254) + '😀 and more'))
+		expect(titleGivenToThePicker()).toBe('a'.repeat(254) + '😀')
+	})
+
+	it('starts with an empty title when the picker passes no text', async () => {
+		await renderCardPicker({}, cardPickerProps(undefined))
+		expect(titleGivenToThePicker()).toBe('')
 	})
 })
