@@ -378,6 +378,51 @@ describe('Card', function() {
 			cy.get(`.card:contains("${newCardTitle}")`).find('[data-due-state]').should('not.exist')
 		})
 
+		describe('Choose a due date', () => {
+			const now = new Date().setHours(11, 0, 0, 0)
+			const tomorrow = moment(now).add(1, 'days').hour(8).minutes(0)
+
+			function createCardAndChooseDate(title) {
+				cy.get('[data-cy="action:add-card"]')
+					.first().click()
+				cy.get('.stack__card-add form input#new-stack-input-main')
+					.type(title)
+				cy.get('.stack__card-add form input[type=submit]')
+					.first().click()
+				cy.get(`.card:contains("${title}")`).should('be.visible').click()
+
+				cy.clock(now)
+				cy.get('#app-sidebar-vue [data-cy-due-date-actions]').should('be.visible').click()
+				// tick needed to show the popover menu
+				cy.tick(1_000)
+				cy.get('[data-cy-due-date-pick] button').should('be.visible').click()
+			}
+
+			it('Opens the date picker', function() {
+				cy.window().then((win) => {
+					cy.stub(win.HTMLInputElement.prototype, 'showPicker').as('showPicker')
+				})
+
+				createCardAndChooseDate('Card with a chosen due date')
+
+				cy.get('@showPicker').should('have.been.calledOnce')
+					.its('firstCall.thisValue.id').should('equal', 'card-duedate-picker')
+				cy.get('#card-duedate-picker').should('have.value', tomorrow.format('YYYY-MM-DDTHH:mm'))
+			})
+
+			it('Focuses the date input when the picker cannot be opened', function() {
+				cy.window().then((win) => {
+					cy.stub(win.HTMLInputElement.prototype, 'showPicker')
+						.throws(new win.DOMException('Not allowed', 'NotAllowedError'))
+				})
+
+				createCardAndChooseDate('Card with a focused due date')
+
+				cy.focused().should('have.id', 'card-duedate-picker')
+				cy.get('#card-duedate-picker').should('have.value', tomorrow.format('YYYY-MM-DDTHH:mm'))
+			})
+		})
+
 		it('Add a label', function() {
 			const newCardTitle = 'Card with labels'
 
