@@ -223,6 +223,64 @@ class CardServiceTest extends TestCase {
 		$this->assertEquals($expected->jsonSerialize(), $actual->jsonSerialize());
 	}
 
+	public function testFindWithoutSessionUser() {
+		// Federated requests have no session user: the read-mark lookup must be
+		// skipped instead of calling getReadMark() with a null user
+		$cardService = new CardService(
+			$this->cardMapper,
+			$this->stackMapper,
+			$this->boardMapper,
+			$this->labelMapper,
+			$this->labelService,
+			$this->permissionService,
+			$this->boardService,
+			$this->notificationHelper,
+			$this->assignedUsersMapper,
+			$this->attachmentService,
+			$this->activityManager,
+			$this->commentsManager,
+			$this->userManager,
+			$this->changeHelper,
+			$this->eventDispatcher,
+			$this->urlGenerator,
+			$this->logger,
+			$this->request,
+			$this->cardServiceValidator,
+			$this->assignmentService,
+			$this->referenceManager,
+			$this->connection,
+			null
+		);
+		$this->userManager->expects($this->once())
+			->method('get')
+			->willReturn(null);
+		$this->commentsManager->expects($this->any())
+			->method('getNumberOfCommentsForObject')
+			->willReturn(2);
+		$this->commentsManager->expects($this->never())
+			->method('getReadMark');
+		$boardMock = $this->createMock(Board::class);
+		$stackMock = new Stack();
+		$stackMock->setBoardId(1234);
+		$this->stackMapper->expects($this->any())
+			->method('find')
+			->willReturn($stackMock);
+		$this->boardService->expects($this->any())
+			->method('find')
+			->willReturn($boardMock);
+		$card = new Card();
+		$card->setId(1337);
+		$card->setStackId(123);
+		$this->cardMapper->expects($this->any())
+			->method('find')
+			->with(123)
+			->willReturn($card);
+
+		$actual = $cardService->find(123);
+		$this->assertSame(2, $actual->getCommentsCount());
+		$this->assertSame(0, $actual->getCommentsUnread());
+	}
+
 	public function testCreate() {
 		$card = Card::fromParams([
 			'title' => 'Card title',
