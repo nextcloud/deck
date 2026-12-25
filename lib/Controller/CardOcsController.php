@@ -12,6 +12,7 @@ use OCA\Deck\NotImplementedException;
 use OCA\Deck\Service\AssignmentService;
 use OCA\Deck\Service\BoardService;
 use OCA\Deck\Service\CardService;
+use OCA\Deck\Service\CardWatcherService;
 use OCA\Deck\Service\ExternalBoardService;
 use OCA\Deck\Service\StackService;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -35,6 +36,7 @@ class CardOcsController extends OCSController {
 		private StackService $stackService,
 		private BoardService $boardService,
 		private ExternalBoardService $externalBoardService,
+		private CardWatcherService $cardWatcherService,
 		private ?string $userId,
 	) {
 		parent::__construct($appName, $request);
@@ -205,5 +207,20 @@ class CardOcsController extends OCSController {
 			}
 		}
 		return new DataResponse($this->cardService->removeDependentCard($cardId, $dependentCardId));
+	}
+
+	#[NoAdminRequired]
+	public function getWatchers(int $cardId): DataResponse {
+		return new DataResponse($this->cardWatcherService->getWatchers($cardId));
+	}
+
+	#[NoAdminRequired]
+	public function addWatcher(int $cardId, string $userId): DataResponse {
+		return new DataResponse($this->cardWatcherService->addWatcher($cardId, $userId));
+	}
+
+	#[NoAdminRequired]
+	public function removeWatcher(int $cardId, string $userId): DataResponse {
+		return new DataResponse($this->cardWatcherService->removeWatcher($cardId, $userId));
 	}
 }

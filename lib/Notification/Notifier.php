@@ -7,9 +7,11 @@
 
 namespace OCA\Deck\Notification;
 
+use OCA\Deck\Activity\ActivityManager;
 use OCA\Deck\Db\BoardMapper;
 use OCA\Deck\Db\CardMapper;
 use OCA\Deck\Db\StackMapper;
+use OCP\IL10N;
 use OCP\IURLGenerator;
 use OCP\IUserManager;
 use OCP\L10N\IFactory;
@@ -183,6 +185,44 @@ class Notifier implements INotifier {
 				}
 				$notification->setLink($this->getCardUrl($boardId, $cardId));
 				break;
+			case 'card-watched-updated':
+				$cardId = (int)$notification->getObjectId();
+				$stack = $this->stackMapper->findStackFromCardId($cardId);
+				$boardId = $stack ? (int)$stack->getBoardId() : null;
+				if (!$boardId) {
+					throw new AlreadyProcessedException();
+				}
+
+				$authorId = (string)($params[2] ?? '');
+				$initiator = $authorId !== '' ? $this->userManager->get($authorId) : null;
+				$dn = $initiator !== null ? $initiator->getDisplayName() : $authorId;
+				$richSubject = $this->getWatchedChangeSubject($l, (string)($params[3] ?? ''));
+
+				$richParameters = [
+					'deck-card' => [
+						'type' => 'deck-card',
+						'id' => (string)$cardId,
+						'name' => (string)$params[0],
+						'boardname' => (string)$params[1],
+						'stackname' => $stack->getTitle(),
+						'link' => $this->getCardUrl($boardId, $cardId),
+					],
+					'user' => [
+						'type' => 'user',
+						'id' => $authorId,
+						'name' => $dn,
+					],
+				];
+				if ($authorId === '') {
+					$richSubject = $l->t('The card {deck-card} you are watching has been updated.');
+					unset($richParameters['user']);
+				}
+
+				$placeholders = ['{user}' => $dn, '{deck-card}' => (string)$params[0]];
+				$notification->setParsedSubject(strtr($richSubject, $placeholders));
+				$notification->setRichSubject($richSubject, $richParameters);
+				$notification->setLink($this->getCardUrl($boardId, $cardId));
+				break;
 			case 'board-shared':
 				$boardId = (int)$notification->getObjectId();
 				if (!$boardId) {
@@ -228,6 +268,26 @@ class Notifier implements INotifier {
 				break;
 		}
 		return $notification;
+	}
+
+	private function getWatchedChangeSubject(IL10N $l, string $change): string {
+		return match ($change) {
+			ActivityManager::SUBJECT_CARD_DELETE => $l->t('{user} has deleted the card {deck-card} you are watching.'),
+			ActivityManager::SUBJECT_CARD_RESTORE => $l->t('{user} has restored the card {deck-card} you are watching.'),
+			ActivityManager::SUBJECT_CARD_UPDATE_TITLE => $l->t('{user} has renamed the card {deck-card} you are watching.'),
+			ActivityManager::SUBJECT_CARD_UPDATE_DESCRIPTION => $l->t('{user} has changed the description of the card {deck-card} you are watching.'),
+			ActivityManager::SUBJECT_CARD_UPDATE_DUEDATE => $l->t('{user} has changed the due date of the card {deck-card} you are watching.'),
+			ActivityManager::SUBJECT_CARD_UPDATE_ARCHIVE => $l->t('{user} has archived the card {deck-card} you are watching.'),
+			ActivityManager::SUBJECT_CARD_UPDATE_UNARCHIVE => $l->t('{user} has unarchived the card {deck-card} you are watching.'),
+			ActivityManager::SUBJECT_CARD_UPDATE_DONE => $l->t('{user} has marked the card {deck-card} you are watching as done.'),
+			ActivityManager::SUBJECT_CARD_UPDATE_UNDONE => $l->t('{user} has marked the card {deck-card} you are watching as undone.'),
+			ActivityManager::SUBJECT_CARD_UPDATE_STACKID => $l->t('{user} has moved the card {deck-card} you are watching.'),
+			ActivityManager::SUBJECT_CARD_USER_ASSIGN, ActivityManager::SUBJECT_CARD_USER_UNASSIGN => $l->t('{user} has changed the assignees of the card {deck-card} you are watching.'),
+			ActivityManager::SUBJECT_LABEL_ASSIGN, ActivityManager::SUBJECT_LABEL_UNASSING => $l->t('{user} has changed the tags of the card {deck-card} you are watching.'),
+			ActivityManager::SUBJECT_ATTACHMENT_CREATE, ActivityManager::SUBJECT_ATTACHMENT_UPDATE, ActivityManager::SUBJECT_ATTACHMENT_DELETE, ActivityManager::SUBJECT_ATTACHMENT_RESTORE => $l->t('{user} has changed the attachments of the card {deck-card} you are watching.'),
+			ActivityManager::SUBJECT_CARD_COMMENT_CREATE => $l->t('{user} has commented on the card {deck-card} you are watching.'),
+			default => $l->t('{user} has updated the card {deck-card} you are watching.'),
+		};
 	}
 
 	private function getBoardUrl(int $boardId): string {

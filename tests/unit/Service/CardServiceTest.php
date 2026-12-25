@@ -157,6 +157,7 @@ class CardServiceTest extends TestCase {
 			$this->assignmentService,
 			$this->referenceManager,
 			$this->connection,
+			$this->createMock(CardWatcherService::class),
 			'user1'
 		);
 	}
@@ -217,6 +218,7 @@ class CardServiceTest extends TestCase {
 		$cardExpected->setRelatedStack($stackMock);
 		$cardExpected->setLabels([]);
 		$cardExpected->setDependentCards([]);
+		$cardExpected->setWatchers([]);
 		$expected = new CardDetails($cardExpected);
 
 		$actual = $this->cardService->find(123);

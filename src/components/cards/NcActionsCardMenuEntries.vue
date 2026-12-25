@@ -49,6 +49,16 @@
 			{{ t('deck', 'Unassign myself') }}
 		</NcActionButton>
 		<NcActionButton
+			v-if="canWatch"
+			:closeAfterClick="true"
+			@click="toggleWatching()">
+			<template #icon>
+				<EyeOffOutlineIcon v-if="isCurrentUserWatching" :size="20" decorative />
+				<EyeOutlineIcon v-else :size="20" decorative />
+			</template>
+			{{ isCurrentUserWatching ? t('deck', 'Stop watching') : t('deck', 'Watch this card') }}
+		</NcActionButton>
+		<NcActionButton
 			v-if="canEdit"
 			:closeAfterClick="true"
 			:disabled="isInDoneColumn && !!card.done"
@@ -95,7 +105,7 @@
 
 <script>
 import { getCurrentUser } from '@nextcloud/auth'
-import { showUndo } from '@nextcloud/dialogs'
+import { showError, showUndo } from '@nextcloud/dialogs'
 import { emit } from '@nextcloud/event-bus'
 import { generateUrl } from '@nextcloud/router'
 import { NcActionButton, NcColorPicker } from '@nextcloud/vue'
@@ -107,6 +117,8 @@ import CardBulletedIcon from 'vue-material-design-icons/CardBulletedOutline.vue'
 import CheckIcon from 'vue-material-design-icons/Check.vue'
 import SelectColor from 'vue-material-design-icons/Circle.vue'
 import DeleteIcon from 'vue-material-design-icons/Delete.vue'
+import EyeOffOutlineIcon from 'vue-material-design-icons/EyeOffOutline.vue'
+import EyeOutlineIcon from 'vue-material-design-icons/EyeOutline.vue'
 import OpenInNewIcon from 'vue-material-design-icons/OpenInNew.vue'
 import PencilIcon from 'vue-material-design-icons/PencilOutline.vue'
 import { useActionsStore } from '../../stores/actions.js'
@@ -119,7 +131,7 @@ import '@nextcloud/dialogs/style.css'
 
 export default {
 	name: 'NcActionsCardMenuEntries',
-	components: { NcColorPicker, NcActionButton, ArchiveIcon, CardBulletedIcon, PencilIcon, SelectColor, AccountPlusIcon, AccountMinusIcon, CheckIcon, OpenInNewIcon, DeleteIcon },
+	components: { NcColorPicker, NcActionButton, ArchiveIcon, CardBulletedIcon, PencilIcon, SelectColor, AccountPlusIcon, AccountMinusIcon, CheckIcon, OpenInNewIcon, DeleteIcon, EyeOutlineIcon, EyeOffOutlineIcon },
 	props: {
 		card: {
 			type: Object,
@@ -177,6 +189,14 @@ export default {
 			return !!board?.permissions?.PERMISSION_EDIT
 		},
 
+		canWatch() {
+			return Array.isArray(this.card.watchers) && !this.currentBoard?.externalId
+		},
+
+		isCurrentUserWatching() {
+			return !!this.card.watchers?.some((watcher) => watcher.uid === getCurrentUser()?.uid)
+		},
+
 		isCurrentUserAssigned() {
 			return this.card.assignedUsers.find((item) => (item.type === 0 || item.type === 6) && item.participant.uid === getCurrentUser()?.uid)
 		},
@@ -208,6 +228,8 @@ export default {
 			assignCardToUserInStore: 'assignCardToUser',
 			removeUserFromCardInStore: 'removeUserFromCard',
 			updateCardColorInStore: 'updateCardColor',
+			addCardWatcher: 'addCardWatcher',
+			removeCardWatcher: 'removeCardWatcher',
 		}),
 
 		openCard() {
@@ -264,6 +286,19 @@ export default {
 
 		openCardMoveDialog() {
 			emit('deck:card:show-move-dialog', this.card)
+		},
+
+		async toggleWatching() {
+			const payload = { card: this.card, userId: getCurrentUser()?.uid }
+			try {
+				if (this.isCurrentUserWatching) {
+					await this.removeCardWatcher(payload)
+				} else {
+					await this.addCardWatcher(payload)
+				}
+			} catch (error) {
+				showError(error?.response?.data?.ocs?.meta?.message || t('deck', 'Failed to update the watchers of this card'))
+			}
 		},
 
 		openColorPicker() {
