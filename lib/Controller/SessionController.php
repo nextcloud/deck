@@ -14,6 +14,7 @@ use OCA\Deck\Db\BoardMapper;
 use OCA\Deck\Service\PermissionService;
 use OCA\Deck\Service\SessionService;
 use OCP\AppFramework\Db\DoesNotExistException;
+use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
 use OCP\AppFramework\Http\DataResponse;
@@ -31,6 +32,14 @@ class SessionController extends OCSController {
 		parent::__construct($appName, $request);
 	}
 
+	/**
+	 * Open a session on a board, so other users see who is viewing it
+	 *
+	 * @param int $boardId ID of the board
+	 * @return DataResponse<Http::STATUS_OK, array{token: string}, array{}>
+	 *
+	 * 200: Session opened
+	 */
 	#[NoAdminRequired]
 	public function create(int $boardId): DataResponse {
 		$this->permissionService->checkPermission($this->boardMapper, $boardId, Acl::PERMISSION_READ);
@@ -41,6 +50,16 @@ class SessionController extends OCSController {
 		]);
 	}
 
+	/**
+	 * Keep a board session open
+	 *
+	 * @param int $boardId ID of the board
+	 * @param string $token Token of the session
+	 * @return DataResponse<Http::STATUS_OK|Http::STATUS_NOT_FOUND, list<empty>, array{}>
+	 *
+	 * 200: Session kept open
+	 * 404: Session not found
+	 */
 	#[NoAdminRequired]
 	public function sync(int $boardId, string $token): DataResponse {
 		$this->permissionService->checkPermission($this->boardMapper, $boardId, Acl::PERMISSION_READ);
@@ -52,6 +71,15 @@ class SessionController extends OCSController {
 		}
 	}
 
+	/**
+	 * Close a board session
+	 *
+	 * @param int $boardId ID of the board
+	 * @param string|null $token Token of the session
+	 * @return DataResponse<Http::STATUS_OK, list<empty>, array{}>
+	 *
+	 * 200: Session closed
+	 */
 	#[NoAdminRequired]
 	#[NoCSRFRequired]
 	public function close(int $boardId, ?string $token = null): DataResponse {

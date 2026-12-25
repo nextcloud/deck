@@ -7,15 +7,20 @@
 
 namespace OCA\Deck\Controller;
 
+use OCA\Deck\ResponseDefinitions;
 use OCA\Deck\Service\BoardService;
 use OCA\Deck\Service\ExternalBoardService;
 use OCA\Deck\Service\StackService;
+use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\PublicPage;
 use OCP\AppFramework\Http\DataResponse;
 use OCP\AppFramework\OCSController;
 use OCP\IRequest;
 
+/**
+ * @psalm-import-type DeckStack from ResponseDefinitions
+ */
 class StackOcsController extends OCSController {
 	public function __construct(
 		string $appName,
@@ -27,6 +32,14 @@ class StackOcsController extends OCSController {
 		parent::__construct($appName, $request);
 	}
 
+	/**
+	 * List the stacks of a board with their cards
+	 *
+	 * @param int $boardId ID of the board
+	 * @return DataResponse<Http::STATUS_OK, list<DeckStack>, array{}>
+	 *
+	 * 200: Stacks returned
+	 */
 	#[NoAdminRequired]
 	#[PublicPage]
 	public function index(int $boardId): DataResponse {
@@ -38,6 +51,16 @@ class StackOcsController extends OCSController {
 		}
 	}
 
+	/**
+	 * Create a stack
+	 *
+	 * @param string $title Title of the stack
+	 * @param int $boardId ID of the board
+	 * @param int $order Position of the stack on the board
+	 * @return DataResponse<Http::STATUS_OK, DeckStack, array{}>
+	 *
+	 * 200: Stack created
+	 */
 	#[NoAdminRequired]
 	#[PublicPage]
 	public function create(string $title, int $boardId, int $order = 0):DataResponse {
@@ -51,6 +74,18 @@ class StackOcsController extends OCSController {
 		};
 	}
 
+	/**
+	 * Set or unset the done column of a board
+	 *
+	 * Cards moved into the done column are marked as done.
+	 *
+	 * @param int $stackId ID of the stack
+	 * @param int $boardId ID of the board
+	 * @param bool $isDone Whether the stack is the done column
+	 * @return DataResponse<Http::STATUS_OK, list<empty>, array{}>
+	 *
+	 * 200: Done column updated
+	 */
 	#[NoAdminRequired]
 	#[PublicPage]
 	public function setDoneStack(int $stackId, int $boardId, bool $isDone): DataResponse {
@@ -63,6 +98,15 @@ class StackOcsController extends OCSController {
 		return new DataResponse();
 	}
 
+	/**
+	 * Delete a stack
+	 *
+	 * @param int $stackId ID of the stack
+	 * @param int|null $boardId ID of the board, needed when the board is federated from another server
+	 * @return DataResponse<Http::STATUS_OK, DeckStack, array{}>
+	 *
+	 * 200: Stack deleted
+	 */
 	#[NoAdminRequired]
 	#[PublicPage]
 	public function delete(int $stackId, ?int $boardId = null):DataResponse {
@@ -77,6 +121,16 @@ class StackOcsController extends OCSController {
 		return new DataResponse($result);
 	}
 
+	/**
+	 * Move a stack to another position
+	 *
+	 * @param int $stackId ID of the stack
+	 * @param int $order New position of the stack
+	 * @param int|null $boardId ID of the board, needed when the board is federated from another server
+	 * @return DataResponse<Http::STATUS_OK, array<string, DeckStack>|list<DeckStack>, array{}>
+	 *
+	 * 200: Stacks of the board returned, keyed by their position
+	 */
 	#[NoAdminRequired]
 	#[PublicPage]
 	public function reorder(int $stackId, int $order, ?int $boardId):DataResponse {

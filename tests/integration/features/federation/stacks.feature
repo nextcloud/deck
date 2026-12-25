@@ -29,3 +29,15 @@ Feature: Federation stack operations
     And user "admin" on "REMOTE" creates a stack "New Remote Stack" on the federated board
     Then the OCS response should have status code "200"
     And user "admin" on "LOCAL" should see 1 stack on the board "Remote Stack Board"
+
+  Scenario: Set the done column on a federated board
+    Given using server "LOCAL"
+    And acting as user "admin"
+    And creates a board named "Remote Done Board" with color "00ff00"
+    And create a stack named "Done"
+    When user "admin" on "LOCAL" shares the board with federated user "admin"
+      | permissionEdit   | 1 |
+      | permissionManage | 1 |
+    And user "admin" on "REMOTE" sets the stack "Done" as done column on the federated board
+    Then the OCS response should have status code "200"
+    And user "admin" on "LOCAL" should see the stack "Done" as done column on the board "Remote Done Board"
