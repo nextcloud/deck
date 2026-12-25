@@ -52,6 +52,7 @@ use OCA\Deck\Search\DeckProvider;
 use OCA\Deck\Service\PermissionService;
 use OCA\Deck\Sharing\DeckShareProvider;
 use OCA\Deck\Sharing\Listener;
+use OCA\Deck\Teams\DeckTeamOwnedResourceProvider;
 use OCA\Deck\Teams\DeckTeamResourceProvider;
 use OCA\Deck\UserMigration\DeckMigrator;
 use OCA\Text\Event\DocumentContentUpdated;
@@ -79,6 +80,7 @@ use OCP\IDBConnection;
 use OCP\OCM\Events\ResourceTypeRegisterEvent;
 use OCP\Server;
 use OCP\Share\IManager;
+use OCP\Teams\ITeamOwnedResourceProvider;
 use OCP\User\Events\UserDeletedEvent;
 use OCP\Util;
 use Psr\Container\ContainerInterface;
@@ -200,7 +202,11 @@ class Application extends App implements IBootstrap {
 		$context->registerNotifierService(Notifier::class);
 		$context->registerEventListener(LoadAdditionalScriptsEvent::class, ResourceAdditionalScriptsListener::class);
 
-		$context->registerTeamResourceProvider(DeckTeamResourceProvider::class);
+		if (interface_exists(ITeamOwnedResourceProvider::class)) {
+			$context->registerTeamResourceProvider(DeckTeamOwnedResourceProvider::class);
+		} else {
+			$context->registerTeamResourceProvider(DeckTeamResourceProvider::class);
+		}
 
 		$context->registerUserMigrator(DeckMigrator::class);
 
