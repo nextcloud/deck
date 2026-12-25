@@ -412,6 +412,7 @@ OC.L10N.register(
     "Click to expand description" : "Egin klik deskribapena handitzeko",
     "Click to expand comment" : "Egin klik iruzkina handitzeko",
     "Create card" : "Sortu txartela",
+    "The card was created, but could not be marked as done." : "Txartela sortu da, baina ezin izan da eginda moduan markatu.",
     "Create a new card" : "Sortu txartel berri bat",
     "Card title" : "Txartelaren izenburua",
     "Creating the new card …" : "Txartel berria sortzen …",
