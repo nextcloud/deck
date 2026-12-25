@@ -283,13 +283,10 @@ describe('Card', function () {
 			cy.reload()
 			cy.get('.modal__card').should('be.visible')
 
-			// Scroll to the bottom to ensure all content is loaded and visible
-			cy.get('.modal__card .app-sidebar-tabs, .modal__card .app-sidebar__tab--active').first().scrollTo('bottom', { ensureScrollable: false })
-			cy.contains('.modal__card .ProseMirror p', 'Paragraph').should('be.visible')
-
 			cy.get('.modal__card .ProseMirror h1').contains('Hello world writing more text').should('be.visible')
-			cy.get('.modal__card .ProseMirror li').eq(0).contains('List item').should('be.visible')
-			cy.get('.modal__card .ProseMirror li').eq(1).contains('with entries').should('be.visible')
+			cy.get('.modal__card .ProseMirror li').eq(0).contains('List item').scrollIntoView().should('be.visible')
+			cy.get('.modal__card .ProseMirror li').eq(1).contains('with entries').scrollIntoView().should('be.visible')
+			cy.contains('.modal__card .ProseMirror p', 'Paragraph').scrollIntoView().should('be.visible')
 		})
 
 		it('Smart picker', () => {
@@ -401,6 +398,32 @@ describe('Card', function () {
 				.should('be.visible')
 			cy.get(`.card:contains("${newCardTitle}")`).find('.labels li:contains("Action needed")')
 				.should('not.exist')
+		})
+
+		it('Keeps the tag selector open while the description editor loads', function () {
+			const newCardTitle = 'Card with late description'
+
+			// Hold back the initial description sync so the editor finishes loading while the dropdown is open
+			cy.intercept({ method: 'POST', url: '**/apps/text/session/*/sync', times: 1 }, (req) => {
+				req.on('response', (res) => res.setDelay(3000))
+			}).as('initialSync')
+
+			cy.get('[data-cy="action:add-card"]')
+				.first().click()
+			cy.get('.stack__card-add form input#new-stack-input-main')
+				.type(newCardTitle)
+			cy.get('.stack__card-add form input[type=submit]')
+				.first().click()
+			cy.get(`.card:contains("${newCardTitle}")`).should('be.visible').click()
+
+			cy.get('#app-sidebar-vue [data-test="tag-selector"] .vs__dropdown-toggle').should('be.visible').click()
+			cy.get('.vs__dropdown-menu .tag:contains("Later")').should('be.visible')
+
+			cy.wait('@initialSync')
+			cy.get('#app-sidebar-vue .ProseMirror').should('be.visible')
+
+			cy.get('.vs__dropdown-menu .tag:contains("Later")').should('be.visible').click()
+			cy.get('.vs__selected .tag:contains("Later")').should('be.visible')
 		})
 
 	})

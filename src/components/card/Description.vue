@@ -79,6 +79,7 @@ import { mapState, mapActions } from 'pinia'
 import VueEasymde from 'vue-easymde'
 import { useCardStore } from '../../stores/card.js'
 import { useSettingsStore } from '../../stores/settings.js'
+import { markRaw } from 'vue'
 
 const markdownIt = new MarkdownIt({
 	linkify: true,
@@ -215,26 +216,27 @@ export default {
 		...mapActions(useSettingsStore, ['setHasCardSaveError']),
 		async setupEditor() {
 			await this.destroyEditor()
-			if (this.collaborative) {
-				this.editor = await window.OCA.Text.createCollaborativeEditor({
+			const editor = this.collaborative
+				? await window.OCA.Text.createCollaborativeEditor({
 					context: { type: 'deck_card', id: this.card.id },
 					el: this.$refs.editor,
 					readOnly: !this.canEdit,
+					// The editor loads asynchronously and would otherwise steal focus from the card details
+					autofocus: false,
 				})
-				return
-			}
-			this.editor = await window.OCA.Text.createMarkdownContentEditor({
-				el: this.$refs.editor,
-				content: this.card.description,
-				readOnly: !this.canEdit,
-				onUpdate: ({ markdown }) => {
-					if (this.description === markdown) {
-						return
-					}
-					this.description = markdown
-					this.updateDescription()
-				},
-			})
+				: await window.OCA.Text.createMarkdownContentEditor({
+					el: this.$refs.editor,
+					content: this.card.description,
+					readOnly: !this.canEdit,
+					onUpdate: ({ markdown }) => {
+						if (this.description === markdown) {
+							return
+						}
+						this.description = markdown
+						this.updateDescription()
+					},
+				})
+			this.editor = markRaw(editor)
 
 		},
 		async destroyEditor() {
