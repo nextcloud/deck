@@ -50,6 +50,7 @@ OC.L10N.register(
     "Description" : "รายละเอียด",
     "(group)" : "(กลุ่ม)",
     "Shared with you" : "แชร์กับคุณ",
+    "Leave" : "ออก",
     "An error occurred" : "เกิดข้อผิดพลาด",
     "Edit board" : "แก้ไขกระดาน",
     "No notifications" : "ไม่มีการแจ้งเตือน",
