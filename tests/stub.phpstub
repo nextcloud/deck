@@ -136,6 +136,23 @@ namespace OCA\Files_Sharing\Event{
 	class UserShareAccessUpdatedEvent extends \OCP\EventDispatcher\Event{
 			public function __construct($user){}
 		}
+
+	class ShareMountedEvent extends \OCP\EventDispatcher\Event {
+		public function __construct(\OCA\Files_Sharing\SharedMount $mount) {}
+		public function getMount(): \OCA\Files_Sharing\SharedMount {}
+	}
+}
+
+namespace OCA\Files_Sharing {
+	class SharedMount extends \OC\Files\Mount\MountPoint {
+		public function getShare(): \OCP\Share\IShare {}
+		public function getUser(): \OCP\IUser {}
+		/** @return \OCP\Share\IShare[] */
+		public function getGroupedShares(): array {}
+		public function getMountPoint(): string {}
+		public function setMountPoint($mountPoint): void {}
+		public function getMountId(): ?int {}
+	}
 }
 
 namespace {
