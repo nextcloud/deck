@@ -24,3 +24,9 @@
 
 require_once __DIR__ . '/../../../tests/bootstrap.php';
 require_once __DIR__ . '/../appinfo/autoload.php';
+
+// Text is not a bundled server app: provide minimal stubs so the context
+// provider tests also run where the app is not installed.
+if (!interface_exists(\OCA\Text\Context\IContext::class)) {
+	require_once __DIR__ . '/stub-text.php';
+}
