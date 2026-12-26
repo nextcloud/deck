@@ -102,4 +102,75 @@ class PageControllerTest extends TestCase {
 		$response = $this->controller->index();
 		$this->assertEquals('main', $response->getTemplateName());
 	}
+
+	public function testRedirectTrailingSlash() {
+		$this->urlGenerator->expects($this->once())
+			->method('linkToRoute')
+			->with('deck.page.index')
+			->willReturn('/index.php/apps/deck/');
+
+		$this->request->method('getRequestUri')->willReturn('/index.php/apps/deck/board/1/');
+
+		$response = $this->controller->redirectTrailingSlash('board/1');
+		$this->assertEquals('/index.php/apps/deck/board/1', $response->getRedirectURL());
+	}
+
+	public function testRedirectTrailingSlashKeepsQuery() {
+		$this->urlGenerator->method('linkToRoute')
+			->with('deck.page.index')
+			->willReturn('/index.php/apps/deck/');
+		$this->request->method('getRequestUri')->willReturn('/index.php/apps/deck/board/1/card/5/?view=list');
+
+		$response = $this->controller->redirectTrailingSlash('board/1/card/5');
+		$this->assertEquals('/index.php/apps/deck/board/1/card/5?view=list', $response->getRedirectURL());
+	}
+
+	public function testRedirectTrailingSlashKeepsQueryZero() {
+		$this->urlGenerator->method('linkToRoute')
+			->with('deck.page.index')
+			->willReturn('/index.php/apps/deck/');
+		$this->request->method('getRequestUri')->willReturn('/index.php/apps/deck/board/1/?0');
+
+		$response = $this->controller->redirectTrailingSlash('board/1');
+		$this->assertEquals('/index.php/apps/deck/board/1?0', $response->getRedirectURL());
+	}
+
+	public function testRedirectTrailingSlashKeepsEncodedPath() {
+		$this->urlGenerator->method('linkToRoute')
+			->with('deck.page.index')
+			->willReturn('/index.php/apps/deck/');
+		$this->request->method('getRequestUri')->willReturn('/index.php/apps/deck/board/1%3F/card/5/?view=list');
+
+		// The router passes the decoded path
+		$response = $this->controller->redirectTrailingSlash('board/1?/card/5');
+		$this->assertEquals('/index.php/apps/deck/board/1%3F/card/5?view=list', $response->getRedirectURL());
+	}
+
+	public static function dataTrailingSlashRoute(): array {
+		return [
+			['upcoming', true],
+			['board', true],
+			['board/1', true],
+			['board/1/details', true],
+			['board/1/card/5', true],
+			['card/5', true],
+			// Not Deck pages: Nextcloud retries a miss with a slash appended,
+			// so matching these would redirect to the same URL again
+			['missing', false],
+			['overview/x', false],
+			['board/1/card/5/extra', false],
+			['boards', false],
+			['api/v1.0/boards', false],
+		];
+	}
+
+	/**
+	 * @dataProvider dataTrailingSlashRoute
+	 */
+	public function testTrailingSlashRouteOnlyMatchesPages(string $path, bool $matches) {
+		$routes = require __DIR__ . '/../../../appinfo/routes.php';
+		$route = current(array_filter($routes['routes'], fn ($route) => $route['name'] === 'page#redirectTrailingSlash'));
+		$this->assertEquals('/{path}/', $route['url']);
+		$this->assertSame($matches, preg_match('#^(?:' . $route['requirements']['path'] . ')$#', $path) === 1);
+	}
 }
