@@ -310,6 +310,7 @@ OC.L10N.register(
     "No reminder" : "알림 없음",
     "Are you sure you want to delete the board {title}? This will delete all the data of this board including archived cards." : "{title} 보드를 정말로 삭제하시겠습니까? 보관된 카드를 포함하여 이 보드의 모든 데이터가 삭제됩니다.",
     "Delete the board?" : "보드를 삭제합니까?",
+    "Leave" : "나가기",
     "An error occurred" : "오류가 발생함",
     "Board details" : "게시판 정보",
     "Edit board" : "게시판 편집",
