@@ -429,7 +429,7 @@
     "Something went wrong" : "出了點問題",
     "Failed to upload {name}" : "上傳 {name} 失敗",
     "Maximum file size of {size} exceeded" : "超過最大的檔案大小 {size} ",
-    "Assigned users" : "已分派的使用者 ",
+    "Assigned users" : "已分派的使用者",
     "Due date" : "到期日",
     "Created" : "已新增",
     "Modified" : "已修改",

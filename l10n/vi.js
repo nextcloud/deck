@@ -322,6 +322,7 @@ OC.L10N.register(
     "No reminder" : "Không có nhắc hẹn",
     "Are you sure you want to delete the board {title}? This will delete all the data of this board including archived cards." : "Bạn có chắc chắn muốn xóa bảng {title} không? Điều này sẽ xóa tất cả dữ liệu của bảng này bao gồm cả các thẻ đã được lưu trữ.",
     "Delete the board?" : "Xóa bảng?",
+    "Leave" : "Rời đi",
     "An error occurred" : "Có lỗi đã xảy ra",
     "Board details" : "Thông tin dự án",
     "Edit board" : "Chỉnh sửa dự án",
