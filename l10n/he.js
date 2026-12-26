@@ -230,6 +230,7 @@ OC.L10N.register(
     "Only assigned cards" : "רק כרטיסים שהוקצו",
     "No reminder" : "אין תזכורת",
     "Delete the board?" : "למחוק את הלוח הזה?",
+    "Leave" : "יציאה",
     "An error occurred" : "אירעה שגיאה",
     "Board details" : "פרטי לוח",
     "Edit board" : "עריכת לוח",
