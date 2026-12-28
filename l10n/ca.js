@@ -106,7 +106,7 @@ OC.L10N.register(
     "Card comments" : "Comentaris de la targeta",
     "%s on %s" : "%s a %s",
     "Deck boards and cards" : "Taulers de piles i targetes",
-    "No data was provided to create an attachment." : "No s’ha proporcionat cap dada per crear un fitxer adjunt.",
+    "No data was provided to create an attachment." : "No s’ha proporcionat cap dada per a crear un fitxer adjunt.",
     "Finished" : "Acabat",
     "To review" : "Per revisar",
     "Action needed" : "Acció necessària",
