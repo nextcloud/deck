@@ -55,6 +55,7 @@
 </template>
 
 <script>
+import { getCapabilities } from '@nextcloud/capabilities'
 import { NcAppSidebar, NcAppSidebarTab } from '@nextcloud/vue'
 import { mapState } from 'pinia'
 import ActivityIcon from 'vue-material-design-icons/LightningBolt.vue'
@@ -66,7 +67,8 @@ import SharingTabSidebar from './SharingTabSidebar.vue'
 import TagsTabSidebar from './TagsTabSidebar.vue'
 import TimelineTabSidebar from './TimelineTabSidebar.vue'
 import { useBoardStore } from '../../stores/board.js'
-const capabilities = window.OC.getCapabilities()
+
+const capabilities = getCapabilities()
 
 export default {
 	name: 'BoardSidebar',
