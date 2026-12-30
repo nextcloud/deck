@@ -102,7 +102,11 @@ class Board extends RelationalEntity {
 	}
 
 	public function getETag() {
-		return md5((string)$this->getLastModified());
+		$etag = (string)$this->getLastModified();
+		if ($this->settings !== []) {
+			$etag .= json_encode($this->settings);
+		}
+		return md5($etag);
 	}
 
 	/** @returns Acl[]|null */
