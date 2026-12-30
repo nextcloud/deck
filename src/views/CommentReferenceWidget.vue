@@ -171,16 +171,16 @@ export default {
 		},
 
 		cardTooltip() {
-			return t('deck', '* Created on {created}\n* Last modified on {lastMod}\n* {nbAttachments} attachments\n* {nbComments} comments', {
-				created: moment.unix(this.card.createdAt).format('LLL'),
-				lastMod: moment.unix(this.card.lastModified).format('LLL'),
-				nbAttachments: this.card.attachments.length,
-				nbComments: this.card.commentsCount,
-			})
+			return [
+				t('deck', 'Created on {created}', { created: moment.unix(this.card.createdAt).format('LLL') }),
+				t('deck', 'Last modified on {lastMod}', { lastMod: moment.unix(this.card.lastModified).format('LLL') }),
+				n('deck', '%n attachment', '%n attachments', this.card.attachments.length),
+				n('deck', '%n comment', '%n comments', this.card.commentsCount),
+			].map((line) => '* ' + line).join('\n')
 		},
 
 		stackTooltip() {
-			return t('deck', '{nbCards} cards', { nbCards: this.stack.cards.length })
+			return n('deck', '%n card', '%n cards', this.stack.cards.length)
 		},
 
 		dueDate() {
