@@ -87,10 +87,11 @@ export default {
 
 		commentsHint() {
 			if (this.card.commentsUnread > 0) {
-				return t('deck', '{count} comments, {unread} unread', {
-					count: this.card.commentsCount,
-					unread: this.card.commentsUnread,
-				})
+				// TRANSLATORS: Tooltip of the comment badge, e.g. "5 comments, 2 unread". {comments} is "%n comments", {unread} is "%n unread"
+				return t('deck', '{comments}, {unread}', {
+					comments: n('deck', '%n comment', '%n comments', this.card.commentsCount),
+					unread: n('deck', '%n unread', '%n unread', this.card.commentsUnread),
+				}, undefined, { escape: false })
 			}
 			return null
 		},
