@@ -117,6 +117,25 @@ class StackServiceTest extends TestCase {
 		);
 	}
 
+	public function testFindIncludesLabels(): void {
+		$this->permissionService->expects($this->once())->method('checkPermission');
+		$stack = $this->getStacks()[0];
+		$this->stackMapper->expects($this->once())->method('find')->with(123)->willReturn($stack);
+		$this->cardMapper->expects($this->once())->method('findAll')->with(123)->willReturn($this->getCards(222));
+		$this->attachmentService->method('countForCards')->willReturn([]);
+		$this->assignedUsersMapper->method('findIn')->willReturn([]);
+
+		$labels = $this->getLabels()[0];
+		$this->labelMapper->expects($this->once())->method('findAssignedLabelsForCards')->willReturn($labels);
+
+		$actual = $this->stackService->find(123);
+
+		$this->assertCount(10, $actual->getCards());
+		$this->assertSame([], $actual->getCards()[0]->getLabels());
+		$this->assertSame([$labels[0]], $actual->getCards()[1]->getLabels());
+		$this->assertSame([$labels[1]], $actual->getCards()[2]->getLabels());
+	}
+
 	public function testFindAll() {
 		$this->permissionService->expects($this->once())->method('checkPermission');
 		$this->stackMapper->expects($this->once())->method('findAll')->willReturn($this->getStacks());

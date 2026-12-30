@@ -79,12 +79,19 @@ class StackService {
 		$cardIds = array_map(fn (Card $card) => $card->getId(), $allCards);
 		$attachmentCounts = $this->attachmentService->countForCards($cardIds);
 		$assignedUsers = $this->assignedUsersMapper->findIn($cardIds);
+		$assignedLabels = $this->labelMapper->findAssignedLabelsForCards($cardIds);
+
+		$labelsByCard = [];
+		foreach ($assignedLabels as $label) {
+			$labelsByCard[$label->getCardId()][] = $label;
+		}
 
 		$cards = array_map(
-			function (Card $card) use ($attachmentCounts, $assignedUsers): CardDetails {
+			function (Card $card) use ($attachmentCounts, $assignedUsers, $labelsByCard): CardDetails {
 				$cardAssignedUsers = array_values(array_filter($assignedUsers, fn ($a) => $a->getCardId() === $card->getId()));
 				$card->setAssignedUsers($cardAssignedUsers);
 				$card->setAttachmentCount($attachmentCounts[$card->getId()] ?? 0);
+				$card->setLabels($labelsByCard[$card->getId()] ?? []);
 
 				return new CardDetails($card);
 			},
