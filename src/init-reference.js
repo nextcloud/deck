@@ -85,9 +85,30 @@ registerWidget('deck-comment', async (el, { richObjectType, richObject, accessib
 	app.mount(el)
 })
 
-registerCustomPickerElement('create-new-deck-card', async (el, { providerId, accessible }) => {
+// The longest title the server accepts for a card
+const MAX_TITLE_LENGTH = 255
+
+/**
+ * Turn the text the smart picker was opened for into a card title.
+ *
+ * @param {string|undefined} contextText What the user wrote in front of the "/", if the caller passed it on
+ * @return {string} A single line that fits a card title, empty without a text
+ */
+function titleFromContextText(contextText) {
+	if (typeof contextText !== 'string') {
+		return ''
+	}
+	const singleLine = contextText.replace(/\s+/g, ' ').trim()
+	// Counted in characters like the server does: slice() on the string
+	// counts an emoji as two and could cut it in half
+	const characters = Array.from(singleLine)
+	return characters.slice(0, MAX_TITLE_LENGTH).join('')
+}
+
+registerCustomPickerElement('create-new-deck-card', async (el, { providerId, accessible, contextText }) => {
 	const { default: CreateNewCardCustomPicker } = await import('./views/CreateNewCardCustomPicker.vue')
-	const { app } = await createVueApp(CreateNewCardCustomPicker, { providerId, accessible })
+	const title = titleFromContextText(contextText)
+	const { app } = await createVueApp(CreateNewCardCustomPicker, { providerId, accessible, title })
 	const mountedApp = app.mount(el)
 	return new NcCustomPickerRenderResult(mountedApp.$el, app)
 }, (el, renderResult) => {
