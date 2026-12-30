@@ -145,9 +145,9 @@ class TrelloJsonService extends ABoardImportService {
 						]
 					);
 					$message = $this->l10n->t(
-						"This comment has more than %s characters.\n"
-						. "Added as an attachment to the card with name %s.\n"
-						. 'Accessible on URL: %s.',
+						'This comment has more than %1$s characters.' . "\n"
+						. 'Added as an attachment to the card with name %2$s.' . "\n"
+						. 'Accessible on URL: %3$s.',
 						[
 							IComment::MAX_MESSAGE_LENGTH,
 							'comment_' . $commentId . '.md',
