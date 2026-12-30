@@ -12,9 +12,21 @@ namespace OCA\Deck\Service;
 use OCA\Deck\BadRequestException;
 use OCA\Deck\Db\Attachment;
 use OCA\Deck\NoPermissionException;
+use OCA\Deck\Sharing\DeckShareProvider;
+use OCA\Deck\Sharing\RemoteShareHelper;
+use OCA\Files_Sharing\External\ExternalShare;
+use OCP\Constants;
+use OCP\DB\QueryBuilder\IExpressionBuilder;
+use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\Federation\ICloudIdManager;
+use OCP\Files\File;
 use OCP\Files\IFilenameValidator;
+use OCP\IDBConnection;
 use OCP\IL10N;
+use OCP\IPreview;
 use OCP\IRequest;
+use OCP\Share\Exceptions\ShareNotFound;
+use OCP\Share\IShare;
 use PHPUnit\Framework\MockObject\MockObject;
 use Test\TestCase;
 
@@ -26,7 +38,12 @@ class FilesAppServiceTest extends TestCase {
 	private \OCP\Files\IRootFolder&MockObject $rootFolder;
 	private ConfigService&MockObject $configService;
 	private \OCP\Share\IManager&MockObject $shareManager;
-	private \OCA\Deck\Sharing\DeckShareProvider&MockObject $shareProvider;
+	private DeckShareProvider&MockObject $shareProvider;
+	private PermissionService&MockObject $permissionService;
+	private ICloudIdManager&MockObject $cloudIdManager;
+	private RemoteShareHelper&MockObject $remoteShareHelper;
+	private IPreview&MockObject $preview;
+	private IDBConnection&MockObject $connection;
 	private FilesAppService $filesAppService;
 
 	public function setUp(): void {
@@ -41,24 +58,255 @@ class FilesAppServiceTest extends TestCase {
 		$this->rootFolder = $this->createMock(\OCP\Files\IRootFolder::class);
 		$this->configService = $this->createMock(ConfigService::class);
 		$this->shareManager = $this->createMock(\OCP\Share\IManager::class);
-		$this->shareProvider = $this->createMock(\OCA\Deck\Sharing\DeckShareProvider::class);
+		$this->shareProvider = $this->createMock(DeckShareProvider::class);
+		$this->permissionService = $this->createMock(PermissionService::class);
+		$this->cloudIdManager = $this->createMock(ICloudIdManager::class);
+		$this->remoteShareHelper = $this->createMock(RemoteShareHelper::class);
+		$this->preview = $this->createMock(IPreview::class);
+		$this->connection = $this->createMock(IDBConnection::class);
+		$this->filesAppService = $this->makeFilesAppService('admin');
+	}
 
-		$this->filesAppService = new FilesAppService(
+	private function makeFilesAppService(?string $userId): FilesAppService {
+		return new FilesAppService(
 			$this->request,
 			$this->l10n,
 			$this->rootFolder,
 			$this->shareManager,
 			$this->configService,
 			$this->shareProvider,
-			$this->createMock(\OCP\IPreview::class),
+			$this->preview,
 			$this->createMock(\OCP\Files\IMimeTypeDetector::class),
-			$this->createMock(PermissionService::class),
+			$this->permissionService,
 			$this->createMock(\OCA\Deck\Db\CardMapper::class),
 			$this->createMock(\Psr\Log\LoggerInterface::class),
-			$this->createMock(\OCP\IDBConnection::class),
+			$this->connection,
 			$this->filenameValidator,
-			'admin'
+			$this->cloudIdManager,
+			$this->remoteShareHelper,
+			$userId
 		);
+	}
+
+	/** @return array{Attachment, IShare&MockObject, File&MockObject} */
+	private function prepareAttachment(string $requestUser = 'admin'): array {
+		$attachment = new Attachment();
+		$attachment->setId(42);
+		$attachment->setCardId(123);
+		$share = $this->createMock(IShare::class);
+		$file = $this->createMock(File::class);
+		$this->shareProvider->expects($this->once())->method('getShareById')->with('42')->willReturn($share);
+		$share->method('getSharedWith')->willReturn('123');
+		$share->method('getNode')->willReturn($file);
+		$this->permissionService->method('getUserId')->willReturn($requestUser);
+		$this->cloudIdManager->method('isValidCloudId')->with($requestUser)->willReturn($requestUser !== 'admin');
+		return [$attachment, $share, $file];
+	}
+
+	public function testExtendDataWithLocalFile(): void {
+		[$attachment, $share, $node] = $this->prepareAttachment();
+		$node->method('getId')->willReturn(55);
+		$share->method('getPermissions')->willReturn(Constants::PERMISSION_READ);
+		$folder = $this->createMock(\OCP\Files\IUserFolder::class);
+		$this->rootFolder->expects($this->once())->method('getUserFolder')->with('admin')->willReturn($folder);
+		$file = $this->createMock(File::class);
+		$folder->expects($this->once())->method('getFirstNodeById')->with(55)->willReturn($file);
+		$file->method('getPath')->willReturn('/admin/files/deck/report.txt');
+		$folder->method('getRelativePath')->with('/admin/files/deck/report.txt')->willReturn('deck/report.txt');
+		$file->method('getId')->willReturn(55);
+		$file->method('getName')->willReturn('report.txt');
+		$file->method('getSize')->willReturn(1234);
+		$file->method('getMimeType')->willReturn('text/plain');
+		$this->preview->expects($this->once())->method('isAvailable')->with($file)->willReturn(true);
+		$this->remoteShareHelper->expects($this->never())->method('findFederatedAttachmentShareToken');
+
+		$this->assertSame($attachment, $this->filesAppService->extendData($attachment));
+		$this->assertSame([
+			'path' => 'deck/report.txt',
+			'fileid' => 55,
+			'data' => 'report.txt',
+			'filesize' => 1234,
+			'mimetype' => 'text/plain',
+			'info' => pathinfo('report.txt'),
+			'hasPreview' => true,
+			'permissions' => Constants::PERMISSION_READ,
+		], $attachment->getExtendedData());
+	}
+
+	public function testExtendDataWhenFileIsNotInUserFolder(): void {
+		[$attachment, , $node] = $this->prepareAttachment();
+		$node->method('getId')->willReturn(55);
+		$folder = $this->createMock(\OCP\Files\IUserFolder::class);
+		$this->rootFolder->method('getUserFolder')->with('admin')->willReturn($folder);
+		$folder->expects($this->once())->method('getFirstNodeById')->with(55)->willReturn(null);
+		$this->preview->expects($this->never())->method('isAvailable');
+
+		$this->assertSame($attachment, $this->filesAppService->extendData($attachment));
+		$this->assertSame([], $attachment->getExtendedData());
+	}
+
+	public function testExtendDataWithoutLocalUser(): void {
+		[$attachment] = $this->prepareAttachment();
+		$this->rootFolder->expects($this->never())->method('getUserFolder');
+		$this->assertSame($attachment, $this->makeFilesAppService(null)->extendData($attachment));
+		$this->assertSame([], $attachment->getExtendedData());
+	}
+
+	/** @dataProvider externalShareProvider */
+	public function testExtendDataForFederatedOwner(bool $found): void {
+		[$attachment, $share, $file] = $this->prepareAttachment('alice@example.com');
+		$share->method('getSharedBy')->willReturn('alice@example.com');
+		$file->method('getName')->willReturn('remote.txt');
+		$externalShare = false;
+		if ($found) {
+			$externalShare = new ExternalShare();
+			$externalShare->setRefreshToken('refresh-token');
+		}
+		$this->remoteShareHelper->expects($this->once())->method('findRootExternalShare')
+			->with($share, 'alice@example.com')->willReturn($externalShare);
+		$this->shareManager->expects($this->never())->method('createShare');
+
+		$this->assertSame($attachment, $this->makeFilesAppService(null)->extendData($attachment));
+		$this->assertSame(['data' => 'remote.txt', 'shareToken' => $found ? 'refresh-token' : null], $attachment->getExtendedData());
+	}
+
+	public static function externalShareProvider(): array {
+		return ['found' => [true], 'missing' => [false]];
+	}
+
+	/** @dataProvider externalShareProvider */
+	public function testExtendDataForFederatedOwnerWithLocalUser(bool $found): void {
+		[$attachment, $share, $node] = $this->prepareAttachment('alice@example.com');
+		$share->method('getSharedBy')->willReturn('alice@example.com');
+		$share->method('getPermissions')->willReturn(Constants::PERMISSION_READ);
+		$node->method('getId')->willReturn(55);
+		$node->method('getName')->willReturn('remote.txt');
+		$externalShare = new ExternalShare();
+		$externalShare->setRefreshToken('refresh-token');
+		$this->remoteShareHelper->expects($this->once())->method('findRootExternalShare')
+			->with($share, 'alice@example.com')->willReturn($externalShare);
+		$folder = $this->createMock(\OCP\Files\IUserFolder::class);
+		$this->rootFolder->expects($this->once())->method('getUserFolder')->with('admin')->willReturn($folder);
+		$file = $this->createMock(File::class);
+		$folder->expects($this->once())->method('getFirstNodeById')->with(55)->willReturn($found ? $file : null);
+		$file->method('getPath')->willReturn('/admin/files/local.txt');
+		$file->method('getName')->willReturn('local.txt');
+		$file->method('getId')->willReturn(55);
+		$file->method('getSize')->willReturn(10);
+		$file->method('getMimeType')->willReturn('text/plain');
+		$folder->method('getRelativePath')->with('/admin/files/local.txt')->willReturn('local.txt');
+		$this->preview->method('isAvailable')->with($file)->willReturn(false);
+
+		$this->assertSame($attachment, $this->filesAppService->extendData($attachment));
+		$this->assertSame($found ? [
+			'path' => 'local.txt',
+			'fileid' => 55,
+			'data' => 'local.txt',
+			'filesize' => 10,
+			'mimetype' => 'text/plain',
+			'info' => pathinfo('local.txt'),
+			'hasPreview' => false,
+			'permissions' => Constants::PERMISSION_READ,
+		] : ['data' => 'remote.txt', 'shareToken' => 'refresh-token'], $attachment->getExtendedData());
+	}
+
+	public function testExtendDataReusesFederatedShare(): void {
+		[$attachment, $share, $file] = $this->prepareAttachment('bob@example.com');
+		$share->method('getSharedBy')->willReturn('alice');
+		$file->method('getId')->willReturn(55);
+		$this->remoteShareHelper->expects($this->once())->method('findFederatedAttachmentShareToken')
+			->with(55, 'bob@example.com')->willReturn('existing-token');
+		$this->shareManager->expects($this->never())->method('createShare');
+
+		$this->assertSame($attachment, $this->makeFilesAppService(null)->extendData($attachment));
+		$this->assertSame(['shareToken' => 'existing-token'], $attachment->getExtendedData());
+	}
+
+	public function testExtendDataCreatesFederatedShareAndLinksParent(): void {
+		[$attachment, $share, $file] = $this->prepareAttachment('bob@example.com');
+		$share->method('getSharedBy')->willReturn('alice');
+		$share->method('getShareOwner')->willReturn('alice');
+		$share->method('getId')->willReturn('42');
+		$file->method('getId')->willReturn(55);
+		$this->remoteShareHelper->expects($this->once())->method('findFederatedAttachmentShareToken')
+			->with(55, 'bob@example.com')->willReturn(null);
+		$remoteShare = $this->createMock(IShare::class);
+		$remoteShare->expects($this->once())->method('setNode')->with($file);
+		$remoteShare->expects($this->once())->method('setShareType')->with(IShare::TYPE_REMOTE);
+		$remoteShare->expects($this->once())->method('setSharedWith')->with('bob@example.com');
+		$remoteShare->expects($this->once())->method('setPermissions')->with(Constants::PERMISSION_READ);
+		$remoteShare->expects($this->once())->method('setSharedBy')->with('alice');
+		$remoteShare->expects($this->once())->method('setShareOwner')->with('alice');
+		$remoteShare->method('getId')->willReturn('99');
+		$remoteShare->method('getToken')->willReturn('new-token');
+		$this->shareManager->expects($this->once())->method('newShare')->willReturn($remoteShare);
+		$this->shareManager->expects($this->once())->method('createShare')->with($remoteShare)->willReturn($remoteShare);
+		$qb = $this->createMock(IQueryBuilder::class);
+		$expr = $this->createMock(IExpressionBuilder::class);
+		$this->connection->expects($this->once())->method('getQueryBuilder')->willReturn($qb);
+		$qb->expects($this->once())->method('update')->with('share')->willReturnSelf();
+		$qb->method('createNamedParameter')->willReturnCallback(static function ($value, $type) {
+			self::assertSame(IQueryBuilder::PARAM_INT, $type);
+			return ':p' . $value;
+		});
+		$qb->expects($this->once())->method('set')->with('parent', ':p42')->willReturnSelf();
+		$qb->method('expr')->willReturn($expr);
+		$expr->expects($this->once())->method('eq')->with('id', ':p99')->willReturn('id = :p99');
+		$qb->expects($this->once())->method('andWhere')->with('id = :p99')->willReturnSelf();
+		$qb->expects($this->once())->method('executeStatement')->willReturn(1);
+
+		$this->assertSame($attachment, $this->makeFilesAppService(null)->extendData($attachment));
+		$this->assertSame(['shareToken' => 'new-token'], $attachment->getExtendedData());
+	}
+
+	public function testExtendDataHandlesFederatedShareFailure(): void {
+		[$attachment, $share, $file] = $this->prepareAttachment('bob@example.com');
+		$share->method('getSharedBy')->willReturn('alice');
+		$file->method('getId')->willReturn(55);
+		$this->remoteShareHelper->expects($this->once())->method('findFederatedAttachmentShareToken')
+			->with(55, 'bob@example.com')->willThrowException(new \RuntimeException('Share failed'));
+		$this->shareManager->expects($this->never())->method('createShare');
+
+		$this->assertSame($attachment, $this->makeFilesAppService(null)->extendData($attachment));
+		$this->assertSame(['shareToken' => null], $attachment->getExtendedData());
+	}
+
+	public function testExtendDataHandlesFederatedShareCreationFailure(): void {
+		[$attachment, $share, $file] = $this->prepareAttachment('bob@example.com');
+		$share->method('getSharedBy')->willReturn('alice');
+		$share->method('getShareOwner')->willReturn('alice');
+		$file->method('getId')->willReturn(55);
+		$this->remoteShareHelper->expects($this->once())->method('findFederatedAttachmentShareToken')
+			->with(55, 'bob@example.com')->willReturn(null);
+		$remoteShare = $this->createMock(IShare::class);
+		$this->shareManager->expects($this->once())->method('newShare')->willReturn($remoteShare);
+		$this->shareManager->expects($this->once())->method('createShare')->with($remoteShare)
+			->willThrowException(new \RuntimeException('Share creation failed'));
+		$this->connection->expects($this->never())->method('getQueryBuilder');
+
+		$this->assertSame($attachment, $this->makeFilesAppService(null)->extendData($attachment));
+		$this->assertSame(['shareToken' => null], $attachment->getExtendedData());
+	}
+
+	public function testExtendDataRejectsMissingShare(): void {
+		$attachment = new Attachment();
+		$attachment->setId(42);
+		$attachment->setCardId(123);
+		$this->shareProvider->expects($this->once())->method('getShareById')->with('42')->willThrowException(new ShareNotFound());
+		$this->expectException(NoPermissionException::class);
+		$this->filesAppService->extendData($attachment);
+	}
+
+	public function testExtendDataRejectsShareForAnotherCard(): void {
+		$attachment = new Attachment();
+		$attachment->setId(42);
+		$attachment->setCardId(123);
+		$share = $this->createMock(IShare::class);
+		$share->method('getSharedWith')->willReturn('456');
+		$share->expects($this->never())->method('getNode');
+		$this->shareProvider->expects($this->once())->method('getShareById')->with('42')->willReturn($share);
+		$this->expectException(NoPermissionException::class);
+		$this->filesAppService->extendData($attachment);
 	}
 
 	public function testCreateWithInvalidFilename() {

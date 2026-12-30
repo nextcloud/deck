@@ -64,6 +64,14 @@ class PermissionService {
 	}
 
 	/**
+	 * Get AccessToken for requests from federation shares
+	 * @return string|null
+	 */
+	public function getAccessToken(): ?string {
+		return $this->accessToken;
+	}
+
+	/**
 	 * Get permissions for all supplied card ids
 	 * @param int[] $cardIds
 	 * @param ?string $userId
@@ -275,6 +283,13 @@ class PermissionService {
 			}
 		}
 		return $hasGroupPermission;
+	}
+
+	public function userCanShareBoard(int $boardId, string $userId): bool {
+		if ($this->userIsBoardOwner($boardId, $userId)) {
+			return true;
+		}
+		return $this->userCan($this->aclMapper->findAll($boardId), Acl::PERMISSION_SHARE, $userId);
 	}
 
 	public function getUserId(): ?string {
