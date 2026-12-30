@@ -16,11 +16,17 @@ use OCA\Deck\Db\FederatedUser;
 use OCA\Deck\Db\User;
 use OCA\Deck\Federation\DeckFederationProxy;
 use OCA\Deck\Model\OptionalNullableValue;
+use OCA\Deck\ResponseDefinitions;
+use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\DataResponse;
 use OCP\Federation\ICloudIdManager;
 use OCP\IURLGenerator;
 use OCP\IUserManager;
 
+/**
+ * @psalm-import-type DeckBoard from ResponseDefinitions
+ * @psalm-import-type DeckStack from ResponseDefinitions
+ */
 class ExternalBoardService {
 	public function __construct(
 		private IUserManager $userManager,
@@ -35,6 +41,9 @@ class ExternalBoardService {
 	) {
 	}
 
+	/**
+	 * @return DataResponse<Http::STATUS_OK, DeckBoard, array{}>
+	 */
 	public function getExternalBoardFromRemote(Board $localBoard):DataResponse {
 		$this->configService->ensureFederationEnabled();
 		$shareToken = $localBoard->getShareToken();
@@ -45,6 +54,9 @@ class ExternalBoardService {
 		$ocs = $this->proxy->getOCSData($resp);
 		return new DataResponse($this->LocalizeRemoteBoard($ocs, $localBoard));
 	}
+	/**
+	 * @return DataResponse<Http::STATUS_OK, list<DeckStack>, array{}>
+	 */
 	public function getExternalStacksFromRemote(Board $localBoard):DataResponse {
 		$this->configService->ensureFederationEnabled();
 		$shareToken = $localBoard->getShareToken();

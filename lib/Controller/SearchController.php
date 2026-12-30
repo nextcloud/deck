@@ -11,12 +11,17 @@ namespace OCA\Deck\Controller;
 
 use OCA\Deck\Db\Card;
 use OCA\Deck\Model\CardDetails;
+use OCA\Deck\ResponseDefinitions;
 use OCA\Deck\Service\SearchService;
+use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\DataResponse;
 use OCP\AppFramework\OCSController;
 use OCP\IRequest;
 
+/**
+ * @psalm-import-type DeckSearchResult from ResponseDefinitions
+ */
 class SearchController extends OCSController {
 	public function __construct(
 		string $appName,
@@ -26,6 +31,16 @@ class SearchController extends OCSController {
 		parent::__construct($appName, $request);
 	}
 
+	/**
+	 * Search cards
+	 *
+	 * @param string $term Search term, which may use filters such as board:, list:, tag:, date: and assigned:
+	 * @param int|null $limit Maximum number of cards to return
+	 * @param int|null $cursor ID of the last card of the previous page
+	 * @return DataResponse<Http::STATUS_OK, list<DeckSearchResult>, array{}>
+	 *
+	 * 200: Cards returned
+	 */
 	#[NoAdminRequired]
 	public function search(string $term, ?int $limit = null, ?int $cursor = null): DataResponse {
 		$cards = $this->searchService->searchCards($term, $limit, $cursor);

@@ -263,7 +263,7 @@ class ConfigService {
 				'displayname' => $group->getDisplayName(),
 			];
 		}, $groups);
-		return array_filter($groups);
+		return array_values(array_filter($groups));
 	}
 
 	public function getAttachmentFolder(?string $userId = null): string {

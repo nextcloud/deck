@@ -23,7 +23,7 @@ class Capabilities implements ICapability {
 	/**
 	 * Function an app uses to return the capabilities
 	 *
-	 * @return array{deck: array{version: string, canCreateBoards: bool, supportsDoneColumn:true, apiVersions: array<string>}}
+	 * @return array{deck: array{version: string, canCreateBoards: bool, supportsDoneColumn:true, apiVersions: list<string>}}
 	 * @since 8.2.0
 	 */
 	#[\Override]
@@ -32,6 +32,7 @@ class Capabilities implements ICapability {
 			'deck' => [
 				'version' => $this->appManager->getAppVersion('deck'),
 				'canCreateBoards' => $this->permissionService->canCreate(),
+				'supportsDoneColumn' => true,
 				'apiVersions' => [
 					'1.0',
 					'1.1'

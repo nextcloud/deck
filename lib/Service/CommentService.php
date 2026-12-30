@@ -14,6 +14,8 @@ use OCA\Deck\Db\Acl;
 use OCA\Deck\Db\CardMapper;
 use OCA\Deck\NoPermissionException;
 use OCA\Deck\NotFoundException;
+use OCA\Deck\ResponseDefinitions;
+use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\DataResponse;
 use OCP\Comments\IComment;
 use OCP\Comments\ICommentsManager;
@@ -25,6 +27,9 @@ use OCP\Log\Audit\CriticalActionPerformedEvent;
 use OutOfBoundsException;
 use Psr\Log\LoggerInterface;
 
+/**
+ * @psalm-import-type DeckComment from ResponseDefinitions
+ */
 class CommentService {
 
 	public function __construct(
@@ -38,6 +43,9 @@ class CommentService {
 	) {
 	}
 
+	/**
+	 * @return DataResponse<Http::STATUS_OK, list<DeckComment>, array{}>
+	 */
 	public function list(int $cardId, int $limit = 20, int $offset = 0): DataResponse {
 		if ($limit > 200) {
 			$limit = 200;
@@ -97,6 +105,7 @@ class CommentService {
 	/**
 	 * @throws BadRequestException
 	 * @throws NotFoundException|NoPermissionException
+	 * @return DataResponse<Http::STATUS_OK, DeckComment, array{}>
 	 */
 	public function create(int $cardId, string $message, int $replyTo = 0): DataResponse {
 		$this->permissionService->checkPermission($this->cardMapper, $cardId, Acl::PERMISSION_READ);
@@ -131,6 +140,9 @@ class CommentService {
 		}
 	}
 
+	/**
+	 * @return DataResponse<Http::STATUS_OK, DeckComment, array{}>
+	 */
 	public function update(int $cardId, int $commentId, string $message): DataResponse {
 		$comment = $this->get($cardId, $commentId);
 		if ($comment->getActorType() !== 'users' || $comment->getActorId() !== $this->userId) {
@@ -143,6 +155,9 @@ class CommentService {
 		return new DataResponse($this->formatComment($comment));
 	}
 
+	/**
+	 * @return DataResponse<Http::STATUS_OK, list<empty>, array{}>
+	 */
 	public function delete(int $cardId, int $commentId): DataResponse {
 		$this->permissionService->checkPermission($this->cardMapper, $cardId, Acl::PERMISSION_READ);
 

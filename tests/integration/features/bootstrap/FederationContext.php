@@ -336,6 +336,51 @@ class FederationContext implements Context {
 	}
 
 	/**
+	 * @When /^user "([^"]*)" on "([^"]*)" sets the stack "([^"]*)" as done column on the federated board$/
+	 */
+	public function userSetsDoneStackOnFederatedBoard(string $user, string $server, string $stackTitle) {
+		$federatedBoard = $this->findFederatedBoard($user, $server);
+
+		$this->sendOCSRequest('GET', '/apps/deck/api/v1.0/stacks/' . $federatedBoard['id'], [], $user, $server);
+		$stackId = null;
+		foreach ($this->getOCSData() as $stack) {
+			if ($stack['title'] === $stackTitle) {
+				$stackId = $stack['id'];
+				break;
+			}
+		}
+		Assert::assertNotNull($stackId, "Stack '{$stackTitle}' not found on federated board");
+
+		$this->sendOCSRequest('PUT', '/apps/deck/api/v1.0/stacks/' . $stackId . '/done', [
+			'boardId' => $federatedBoard['id'],
+			'isDone' => true,
+		], $user, $server);
+	}
+
+	/**
+	 * @Then /^user "([^"]*)" on "([^"]*)" should see the stack "([^"]*)" as done column on the board "([^"]*)"$/
+	 */
+	public function userShouldSeeDoneStackOnBoard(string $user, string $server, string $stackTitle, string $boardTitle) {
+		$this->sendOCSRequest('GET', '/apps/deck/api/v1.0/boards', [], $user, $server);
+		$boardId = null;
+		foreach ($this->getOCSData() as $board) {
+			if ($board['title'] === $boardTitle && ($boardId === null || $board['id'] > $boardId)) {
+				$boardId = $board['id'];
+			}
+		}
+		Assert::assertNotNull($boardId, "Board '{$boardTitle}' not found");
+
+		$this->sendOCSRequest('GET', '/apps/deck/api/v1.0/stacks/' . $boardId, [], $user, $server);
+		foreach ($this->getOCSData() as $stack) {
+			if ($stack['title'] === $stackTitle) {
+				Assert::assertTrue($stack['isDoneColumn'], "Stack '{$stackTitle}' is not the done column");
+				return;
+			}
+		}
+		Assert::fail("Stack '{$stackTitle}' not found");
+	}
+
+	/**
 	 * @Then /^user "([^"]*)" on "([^"]*)" should see (\d+) stacks? on the board "([^"]*)"$/
 	 */
 	public function userShouldSeeStacksOnBoard(string $user, string $server, int $count, string $boardTitle) {
