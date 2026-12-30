@@ -12,6 +12,7 @@
 			<NcDateTimePickerNative
 				v-if="duedate"
 				id="card-duedate-picker"
+				ref="duedatePicker"
 				v-model="duedate"
 				:placeholder="t('deck', 'Set a due date')"
 				:hideLabel="true"
@@ -175,13 +176,16 @@ export default defineComponent({
 				stringify: this.stringify,
 				parse: this.parse,
 			},
+
+			// Shown by "Choose a date" until the card comes back from the server with its due date
+			pendingDuedate: null,
 		}
 	},
 
 	computed: {
 		duedate: {
 			get() {
-				return this.card?.duedate ? new Date(this.card.duedate) : null
+				return this.card?.duedate ? new Date(this.card.duedate) : this.pendingDuedate
 			},
 
 			set(val) {
@@ -235,6 +239,16 @@ export default defineComponent({
 		},
 	},
 
+	watch: {
+		'card.id': function() {
+			this.pendingDuedate = null
+		},
+
+		'card.duedate': function() {
+			this.pendingDuedate = null
+		},
+	},
+
 	methods: {
 		...mapActions(useCardStore, {
 			changeCardDoneStatusInStore: 'changeCardDoneStatus',
@@ -249,11 +263,28 @@ export default defineComponent({
 				now.setHours(8)
 				now.setMinutes(0)
 				now.setMilliseconds(0)
+				// Render the picker right away, so it can open while the click still counts as a user gesture
+				this.pendingDuedate = now
 				this.duedate = now
+				this.$nextTick(() => this.openDatePicker())
+			}
+		},
+
+		openDatePicker() {
+			const input = this.$refs.duedatePicker?.$el.querySelector('input')
+			if (!input) {
+				return
+			}
+			try {
+				input.showPicker()
+			} catch {
+				// showPicker is missing in older browsers and throws when it is not allowed
+				input.focus()
 			}
 		},
 
 		removeDue() {
+			this.pendingDuedate = null
 			this.duedate = null
 		},
 
