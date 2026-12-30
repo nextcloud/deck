@@ -60,6 +60,8 @@ class Stack extends RelationalEntity {
 		$calendar = new VCalendar();
 		$event = $calendar->createComponent('VTODO');
 		$event->UID = 'deck-stack-' . $this->getId();
+		// Stacks have no creation timestamp, and editing a card can update the stack's modification time.
+		$event->DTSTAMP = new \DateTimeImmutable('@0');
 		$event->SUMMARY = 'List : ' . $this->getTitle();
 		$calendar->add($event);
 		return $calendar;

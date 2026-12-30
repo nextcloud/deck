@@ -11,26 +11,29 @@ use OCA\DAV\CalDAV\Integration\ExternalCalendar;
 use OCA\DAV\CalDAV\Plugin;
 use OCA\Deck\Db\Acl;
 use OCA\Deck\Db\Board;
+use OCA\Deck\Db\CalendarSyncStore;
 use Sabre\CalDAV\CalendarQueryValidator;
 use Sabre\CalDAV\Xml\Property\SupportedCalendarComponentSet;
+use Sabre\DAV\Exception\BadRequest;
 use Sabre\DAV\Exception\Forbidden;
 use Sabre\DAV\Exception\NotFound;
 use Sabre\DAV\PropPatch;
+use Sabre\DAV\Sync\ISyncCollection;
 use Sabre\VObject\InvalidDataException;
 use Sabre\VObject\Reader;
 
-class Calendar extends ExternalCalendar {
+class Calendar extends ExternalCalendar implements ISyncCollection {
 
 	/** @var string */
 	private $principalUri;
-	/** @var string[] */
-	private $children;
+	/** @var array<string, CalendarObject>|null */
+	private ?array $children = null;
 	/** @var DeckCalendarBackend */
 	private $backend;
 	/** @var Board */
 	private $board;
 
-	public function __construct(string $principalUri, string $calendarUri, Board $board, DeckCalendarBackend $backend) {
+	public function __construct(string $principalUri, string $calendarUri, Board $board, DeckCalendarBackend $backend, private CalendarSyncStore $syncStore) {
 		parent::__construct('deck', $calendarUri);
 
 		$this->backend = $backend;
@@ -100,55 +103,88 @@ class Calendar extends ExternalCalendar {
 	}
 
 	public function getChild($name) {
-		if ($this->childExists($name)) {
-			$card = array_values(array_filter(
-				$this->getBackendChildren(),
-				function ($card) use (&$name) {
-					return $card->getCalendarPrefix() . '-' . $card->getId() . '.ics' === $name;
-				}
-			));
-			if (count($card) > 0) {
-				return new CalendarObject($this, $name, $this->backend, $card[0]);
-			}
-		}
-		throw new NotFound('Node not found');
+		return $this->getChildrenByName()[$name] ?? throw new NotFound('Node not found');
 	}
 
 	public function getChildren() {
-		$childNames = array_map(function ($card) {
-			return $card->getCalendarPrefix() . '-' . $card->getId() . '.ics';
-		}, $this->getBackendChildren());
-
-		$children = [];
-
-		foreach ($childNames as $name) {
-			$children[] = $this->getChild($name);
-		}
-
-		return $children;
+		return array_values($this->getChildrenByName());
 	}
 
-	private function getBackendChildren() {
-		if ($this->children) {
+	/** @return array<string, CalendarObject> */
+	private function getChildrenByName(): array {
+		if ($this->children !== null) {
 			return $this->children;
 		}
-
-		if ($this->board) {
-			$this->children = $this->backend->getChildren($this->board->getId());
-		} else {
-			$this->children = [];
+		$children = [];
+		foreach ($this->backend->getChildren($this->board->getId()) as $item) {
+			$name = $item->getCalendarPrefix() . '-' . $item->getId() . '.ics';
+			$children[$name] = new CalendarObject($this, $name, $item);
 		}
-
-		return $this->children;
+		return $this->children = $children;
 	}
 
 	public function childExists($name) {
-		return count(array_filter(
-			$this->getBackendChildren(),
-			function ($card) use (&$name) {
-				return $card->getCalendarPrefix() . '-' . $card->getId() . '.ics' === $name;
+		return isset($this->getChildrenByName()[$name]);
+	}
+
+	public function getSyncToken(): string {
+		$scope = $this->getSyncScope();
+		return $this->saveSnapshot($scope, $this->getSnapshot());
+	}
+
+	public function getChanges($syncToken, $syncLevel, $limit = null): ?array {
+		if ($limit !== null && $limit < 1) {
+			throw new BadRequest('Sync limit must be positive');
+		}
+		$scope = $this->getSyncScope();
+		$previous = $syncToken === null ? [] : $this->syncStore->get($scope, $syncToken);
+		if ($previous === null) {
+			return null;
+		}
+
+		$current = $this->getSnapshot();
+		$changes = [
+			'added' => array_keys(array_diff_key($current, $previous)),
+			'modified' => array_keys(array_diff_assoc(array_intersect_key($current, $previous), $previous)),
+			'deleted' => array_keys(array_diff_key($previous, $current)),
+		];
+		if ($limit !== null && array_sum(array_map('count', $changes)) > $limit) {
+			// A continuation token represents only the changes returned on this page.
+			foreach ($changes as &$names) {
+				$names = array_slice($names, 0, $limit);
+				$limit -= count($names);
 			}
-		)) > 0;
+			unset($names);
+			$current = array_replace(
+				array_diff_key($previous, array_flip($changes['deleted'])),
+				array_intersect_key($current, array_flip(array_merge($changes['added'], $changes['modified']))),
+			);
+			$changes['result_truncated'] = true;
+		}
+		$changes['syncToken'] = $this->saveSnapshot($scope, $current);
+		return $changes;
+	}
+
+	private function getSyncScope(): string {
+		if (!$this->backend->checkBoardPermission($this->board->getId(), Acl::PERMISSION_READ)) {
+			throw new Forbidden('No permission to read this board');
+		}
+		return hash('sha256', json_encode([$this->principalUri, $this->board->getId()], JSON_THROW_ON_ERROR));
+	}
+
+	/** @return array<string, string> */
+	private function getSnapshot(): array {
+		$snapshot = array_map(static fn (CalendarObject $object): string => $object->getETag(), $this->getChildrenByName());
+		ksort($snapshot);
+		return $snapshot;
+	}
+
+	/** @param array<string, string> $snapshot */
+	private function saveSnapshot(string $scope, array $snapshot): string {
+		ksort($snapshot);
+		$token = hash('sha256', $scope . json_encode($snapshot, JSON_THROW_ON_ERROR));
+		$this->syncStore->save($scope, $token, $snapshot);
+		return $token;
 	}
 
 	public function delete() {

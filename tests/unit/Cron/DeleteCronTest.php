@@ -28,6 +28,7 @@ use OCA\Deck\Db\Attachment;
 use OCA\Deck\Db\AttachmentMapper;
 use OCA\Deck\Db\Board;
 use OCA\Deck\Db\BoardMapper;
+use OCA\Deck\Db\CalendarSyncStore;
 use OCA\Deck\Db\Card;
 use OCA\Deck\Db\CardMapper;
 use OCA\Deck\Db\Stack;
@@ -96,6 +97,7 @@ class DeleteCronTest extends TestCase {
 			$this->stackMapper,
 			$this->deckShareProvider,
 			$this->eventDispatcher,
+			$this->createMock(CalendarSyncStore::class),
 		);
 	}
 

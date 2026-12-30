@@ -10,6 +10,7 @@ namespace OCA\Deck\DAV;
 use OCA\DAV\CalDAV\Integration\ExternalCalendar;
 use OCA\DAV\CalDAV\Integration\ICalendarProvider;
 use OCA\Deck\Db\Board;
+use OCA\Deck\Db\CalendarSyncStore;
 use OCA\Deck\Service\ConfigService;
 use Sabre\DAV\Exception\NotFound;
 
@@ -24,7 +25,7 @@ class CalendarPlugin implements ICalendarProvider {
 	/** @var bool */
 	private $calendarIntegrationEnabled;
 
-	public function __construct(DeckCalendarBackend $backend, ConfigService $configService) {
+	public function __construct(DeckCalendarBackend $backend, ConfigService $configService, private CalendarSyncStore $syncStore) {
 		$this->backend = $backend;
 		$this->configService = $configService;
 		$this->calendarIntegrationEnabled = $configService->get('calendar');
@@ -41,7 +42,7 @@ class CalendarPlugin implements ICalendarProvider {
 
 		$configService = $this->configService;
 		return array_map(function (Board $board) use ($principalUri) {
-			return new Calendar($principalUri, 'board-' . $board->getId(), $board, $this->backend);
+			return new Calendar($principalUri, 'board-' . $board->getId(), $board, $this->backend, $this->syncStore);
 		}, array_filter($this->backend->getBoards(), function ($board) use ($configService) {
 			return $configService->isCalendarEnabled($board->getId());
 		}));
@@ -66,7 +67,7 @@ class CalendarPlugin implements ICalendarProvider {
 		if ($this->hasCalendarInCalendarHome($principalUri, $calendarUri)) {
 			try {
 				$board = $this->backend->getBoard((int)str_replace('board-', '', $calendarUri));
-				return new Calendar($principalUri, $calendarUri, $board, $this->backend);
+				return new Calendar($principalUri, $calendarUri, $board, $this->backend, $this->syncStore);
 			} catch (NotFound $e) {
 				// We can just return null if we have no matching board
 			}
