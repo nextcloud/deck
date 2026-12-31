@@ -720,7 +720,7 @@ class BoardImporter implements IBoardImporter {
 		foreach ($dropped as $fileId => $shareId) {
 			try {
 				$this->shareManager->deleteShare($this->shareProvider->getShareById((string)$shareId));
-			} catch (\Exception $e) {
+			} catch (\Throwable $e) {
 				$this->logger->info('Imported file attachment could not be removed', ['exception' => $e, 'fileId' => $fileId, 'cardId' => $cardId]);
 				$failure ??= EntryException::error(ImportResult::ERROR_FILE_UNAVAILABLE, 'File ' . $fileId . ' could not be detached');
 			}
@@ -1134,10 +1134,10 @@ class BoardImporter implements IBoardImporter {
 	/**
 	 * Updates share access, collaboration resources, full-text search and
 	 * the audit log through Deck's own listeners, without dispatching the
-	 * event: its live update listener would push to open sessions
+	 * event: its live update listener would push to open sessions. A
+	 * listener of another app that fails ends only the update of share access.
 	 */
 	private function accessChanged(AclCreatedEvent|AclUpdatedEvent|AclDeletedEvent $event, Operation $operation): void {
-		$this->shareAccess->handle($event);
 		$this->resources->handle($event);
 		$this->fullTextSearch->handle($event);
 
@@ -1164,6 +1164,7 @@ class BoardImporter implements IBoardImporter {
 			false,
 			$operation->value,
 		));
+		$this->shareAccess->handle($event);
 	}
 
 	/**

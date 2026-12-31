@@ -35,6 +35,7 @@ use OCP\Activity\IConsumer;
 use OCP\Activity\IEvent as IActivityEvent;
 use OCP\Activity\IManager as IActivityManager;
 use OCP\App\IAppManager;
+use OCP\Collaboration\Resources\IManager as IResourceManager;
 use OCP\Constants;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\EventDispatcher\IEventDispatcher;
@@ -51,6 +52,7 @@ use OCP\Notification\IManager as INotificationManager;
 use OCP\Server;
 use OCP\Share\Events\BeforeShareCreatedEvent;
 use OCP\Share\Events\ShareCreatedEvent;
+use OCP\Share\Events\ShareDeletedEvent;
 use OCP\Share\IManager as IShareManager;
 use OCP\Share\IShare;
 
@@ -503,6 +505,20 @@ class BoardImporterTest extends \Test\TestCase {
 		$this->assertSame([$added], array_map(fn (array $share) => (int)$share['file_source'], $this->deckShares($result->cardId)));
 	}
 
+	public function testAFailingListenerKeepsNoFileFromBeingDetached(): void {
+		$board = $this->ensureBoard();
+		$folder = Server::get(IRootFolder::class)->getUserFolder(self::ALICE);
+		$other = $folder->newFile('Other ' . $this->getUniqueID() . '.txt', 'other')->getId();
+		[$card] = $this->importer->importCards(self::APP, $board['board_id'], [$this->card('task-1', ['files' => [$this->fileId, $other]])]);
+
+		$this->whileListening(ShareDeletedEvent::class, fn () => throw new \Error('A listener of another app fails'), function () use ($board, &$result): void {
+			[$result] = $this->importer->importCards(self::APP, $board['board_id'], [$this->card('task-1', ['mode' => ImportCard::MODE_NEW_VERSION])]);
+		});
+
+		$this->assertSame(ImportResult::ERROR_FILE_UNAVAILABLE, $result->errorCode);
+		$this->assertSame([], $this->deckShares($card->cardId));
+	}
+
 	public function testAnAttachmentReachesTheCurrentMembersOfTheBoard(): void {
 		$board = $this->ensureBoard();
 		$recipients = [];
@@ -662,6 +678,33 @@ class BoardImporterTest extends \Test\TestCase {
 
 		$parameters = ['cardId' => $card->cardId, 'stackId' => $board['stacks']['bucket-todo']];
 		$this->assertSame([['deck.card.deleted', $parameters], ['deck.card.restored', $parameters]], $audited);
+	}
+
+	public function testARemovedShareIsAuditedWhenAListenerFails(): void {
+		$board = $this->ensureBoard();
+		$this->importer->setAccess(self::APP, $board['board_id'], [new ImportAccess(ImportAccess::TYPE_USER, self::BOB, true, false, false)]);
+		$bob = Server::get(IUserManager::class)->get(self::BOB);
+		$resources = Server::get(IResourceManager::class);
+		$resource = $resources->createResource('deck', (string)$board['board_id']);
+		$resources->newCollection('Launch')->addResource($resource);
+		$canAccess = fn (): bool => $resources->canAccessResource($resource, $bob);
+		$this->assertTrue($canAccess());
+		$actions = [];
+
+		$this->whileListening(CriticalActionPerformedEvent::class, function (CriticalActionPerformedEvent $event) use (&$actions): void {
+			$actions[] = $event->getParameters()['sharedWith'] ?? null;
+		}, function () use ($board): void {
+			$this->whileListening(UserShareAccessUpdatedEvent::class, fn () => throw new \RuntimeException('A listener of another app fails'), function () use ($board): void {
+				try {
+					$this->importer->setAccess(self::APP, $board['board_id'], []);
+					$this->fail('The failure is not reported');
+				} catch (\RuntimeException) {
+				}
+			});
+		});
+
+		$this->assertSame([self::BOB], $actions);
+		$this->assertFalse($canAccess());
 	}
 
 	public function testListCardsPages(): void {
