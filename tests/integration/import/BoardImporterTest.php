@@ -34,6 +34,7 @@ use OCP\Activity\IConsumer;
 use OCP\Activity\IEvent as IActivityEvent;
 use OCP\Activity\IManager as IActivityManager;
 use OCP\App\IAppManager;
+use OCP\Constants;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Files\IRootFolder;
@@ -43,8 +44,10 @@ use OCP\IUserManager;
 use OCP\IUserSession;
 use OCP\Mail\IMailer;
 use OCP\Mail\IMessage;
+use OCP\Notification\IManager as INotificationManager;
 use OCP\Server;
 use OCP\Share\Events\BeforeShareCreatedEvent;
+use OCP\Share\IManager as IShareManager;
 use OCP\Share\IShare;
 
 /**
@@ -216,6 +219,42 @@ class BoardImporterTest extends \Test\TestCase {
 		$labelMapper = Server::get(LabelMapper::class);
 		$this->assertSame('Sales', $labelMapper->find($result['labels']['category1'])->getTitle());
 		$this->assertSame('Marketing', $labelMapper->find($result['labels']['category2'])->getTitle());
+	}
+
+	public function testEnsureBoardSwapsLabelTitles(): void {
+		$board = $this->ensureBoard('Launch plan', [new ImportLabel('a', 'Red', 'ff0000'), new ImportLabel('b', 'Blue', '0000ff')]);
+
+		$result = $this->ensureBoard('Launch plan', [new ImportLabel('a', 'Blue', 'ff0000'), new ImportLabel('b', 'Red', '0000ff')]);
+
+		$this->assertSame([], $result['changed']);
+		$labelMapper = Server::get(LabelMapper::class);
+		$this->assertSame('Blue', $labelMapper->find($board['labels']['a'])->getTitle());
+		$this->assertSame('Red', $labelMapper->find($board['labels']['b'])->getTitle());
+	}
+
+	public function testEnsureBoardKeepsATitleAnotherLabelHas(): void {
+		$board = $this->ensureBoard('Launch plan', [new ImportLabel('a', 'Red', 'ff0000'), new ImportLabel('b', 'Blue', '0000ff')]);
+
+		$result = $this->ensureBoard('Launch plan', [new ImportLabel('a', 'Blue', 'ff0000')]);
+
+		$this->assertSame(['a'], $result['changed']);
+		$this->assertSame('Red', Server::get(LabelMapper::class)->find($board['labels']['a'])->getTitle());
+	}
+
+	public function testEnsureBoardSeesARenameByAnotherProcess(): void {
+		$board = $this->ensureBoard();
+		Server::get(BoardMapper::class)->find($board['board_id']);
+		$qb = $this->db->getQueryBuilder();
+		$qb->update('deck_boards')
+			->set('title', $qb->createNamedParameter('Renamed in Deck'))
+			->where($qb->expr()->eq('id', $qb->createNamedParameter($board['board_id'], IQueryBuilder::PARAM_INT)))
+			->executeStatement();
+
+		$result = $this->ensureBoard('Launch plan 2026');
+
+		$this->assertSame([$this->boardRef], $result['changed']);
+		Server::get(BoardMapper::class)->flushCache();
+		$this->assertSame('Renamed in Deck', Server::get(BoardMapper::class)->find($board['board_id'])->getTitle());
 	}
 
 	public function testEnsureBoardRefusesInvalidInput(): void {
@@ -396,6 +435,56 @@ class BoardImporterTest extends \Test\TestCase {
 		$this->assertSame(ImportResult::ERROR_CHANGED, $repeat->errorCode);
 		$this->assertSame(ImportResult::ERROR_CHANGED, $removed->errorCode);
 		$this->assertSame('Edited by Alice', $this->cardMapper->find($first->cardId, false)->getTitle());
+	}
+
+	public function testAttachmentAddedToAnUnfinishedCardIsKept(): void {
+		$board = $this->ensureBoard();
+		$card = $this->card('task-1', ['files' => [$this->fileId]]);
+		$first = $this->importUnfinished($board['board_id'], $card);
+		$node = Server::get(IRootFolder::class)->getUserFolder(self::ALICE)->newFile('Notes ' . $this->getUniqueID() . '.txt', 'notes');
+		$shareManager = Server::get(IShareManager::class);
+		$this->actAs(self::OWNER);
+		$shareManager->createShare($shareManager->newShare()->setNode($node)->setShareType(IShare::TYPE_DECK)
+			->setSharedWith((string)$first->cardId)->setPermissions(Constants::PERMISSION_READ)->setSharedBy(self::ALICE));
+		$this->actAs(null);
+
+		[$repeat] = $this->importer->importCards(self::APP, $board['board_id'], [$card]);
+
+		$this->assertSame(ImportResult::ERROR_CHANGED, $repeat->errorCode);
+		$this->assertSame([$node->getId()], array_map(fn (array $share) => (int)$share['file_source'], $this->deckShares($first->cardId)));
+	}
+
+	public function testRemovedCardIsImportedAgainAfterItWasPurged(): void {
+		$board = $this->ensureBoard();
+		[$first] = $this->importer->importCards(self::APP, $board['board_id'], [$this->card('task-1')]);
+		$this->importer->removeCards(self::APP, $board['board_id'], ['task-1']);
+		$this->cardMapper->delete($this->cardMapper->find($first->cardId, false));
+
+		[$again] = $this->importer->importCards(self::APP, $board['board_id'], [$this->card('task-1')]);
+
+		$this->assertSame(ImportResult::STATUS_OK, $again->status, (string)$again->errorMessage);
+		$this->assertNotSame($first->cardId, $again->cardId);
+		$this->assertEquals([new ImportCardStat('task-1', true, $again->cardId, null, false)],
+			$this->importer->statCards(self::APP, $board['board_id'], ['task-1'], false));
+	}
+
+	public function testDoneAndRemovedCardsTakeBackTheirDueNotification(): void {
+		$board = $this->ensureBoard();
+		$results = $this->importer->importCards(self::APP, $board['board_id'], [$this->card('task-1'), $this->card('task-2')]);
+		$manager = Server::get(INotificationManager::class);
+		$notifications = array_map(fn (ImportResult $result) => $manager->createNotification()->setApp('deck')->setUser(self::OWNER)
+			->setObject('card', (string)$result->cardId)->setSubject('card-overdue', ['Ship it', 'Launch plan'])->setDateTime(new \DateTime()), $results);
+		array_map($manager->notify(...), $notifications);
+		if ($manager->getCount($notifications[0]) !== 1) {
+			$this->markTestSkipped('The notifications app is not installed');
+		}
+
+		$this->importer->importCards(self::APP, $board['board_id'], [
+			$this->card('task-1', ['done' => new \DateTimeImmutable('-1 hour'), 'mode' => ImportCard::MODE_NEW_VERSION]),
+		]);
+		$this->importer->removeCards(self::APP, $board['board_id'], ['task-2']);
+
+		$this->assertSame([0, 0], array_map($manager->getCount(...), $notifications));
 	}
 
 	public function testMovingCardsAndStacksIsNoChange(): void {

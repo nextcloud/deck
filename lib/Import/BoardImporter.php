@@ -34,6 +34,7 @@ use OCA\Deck\Event\CardUpdatedEvent;
 use OCA\Deck\Listeners\AclCreatedRemovedListener;
 use OCA\Deck\Listeners\FullTextSearchEventListener;
 use OCA\Deck\Listeners\ResourceListener;
+use OCA\Deck\Notification\NotificationHelper;
 use OCA\Deck\Service\PermissionService;
 use OCA\Deck\Sharing\DeckShareProvider;
 use OCP\AppFramework\Db\DoesNotExistException;
@@ -72,6 +73,8 @@ class BoardImporter implements IBoardImporter {
 	private const MAX_LIST_LIMIT = 1000;
 	/** Deck's IDs are 32-bit integers */
 	private const MAX_DECK_ID = 2147483647;
+	/** Source hash of a card whose attachments could not all be written */
+	private const UNFINISHED = 'unfinished';
 
 	public function __construct(
 		private IDBConnection $db,
@@ -84,6 +87,7 @@ class BoardImporter implements IBoardImporter {
 		private AclMapper $aclMapper,
 		private ChangeHelper $changeHelper,
 		private PermissionService $permissionService,
+		private NotificationHelper $notificationHelper,
 		private DeckShareProvider $shareProvider,
 		private IShareManager $shareManager,
 		private IRootFolder $rootFolder,
@@ -166,6 +170,7 @@ class BoardImporter implements IBoardImporter {
 			$created = true;
 			$wrote = true;
 		} else {
+			$this->boardMapper->flushCache($boardRef->getObjectId());
 			try {
 				$board = $this->boardMapper->find($boardRef->getObjectId(), false, false, true);
 			} catch (DoesNotExistException) {
@@ -229,6 +234,7 @@ class BoardImporter implements IBoardImporter {
 		foreach ($this->labelMapper->findAll($boardId) as $label) {
 			$existing[$label->getId()] = $label;
 		}
+		$renames = $this->labelRenames($labels, $refs, $existing);
 
 		$ids = [];
 		$changed = [];
@@ -272,7 +278,7 @@ class BoardImporter implements IBoardImporter {
 			$current = self::valuesHash($label->getTitle(), $label->getColor());
 			$next = self::valuesHash($wanted->title, $wanted->color);
 			if ($current !== $labelRef->getStoredHash()
-				|| ($label->getTitle() !== $wanted->title && $this->labelMapper->existsByBoardIdAndTitle($boardId, $wanted->title, $label->getId()))) {
+				|| ($label->getTitle() !== $wanted->title && !isset($renames[$label->getId()]))) {
 				$changed[] = $wanted->ref;
 			} elseif ($current !== $next) {
 				$label->setTitle($wanted->title);
@@ -283,6 +289,34 @@ class BoardImporter implements IBoardImporter {
 			}
 		}
 		return [$ids, $changed, $wrote];
+	}
+
+	/**
+	 * The labels that get another title, without those whose title another
+	 * label of the board still has once all of them are renamed
+	 *
+	 * @param list<ImportLabel> $labels
+	 * @param array<string, ImportRef> $refs by ref
+	 * @param array<int, Label> $existing by ID
+	 * @return array<int, string> the new titles by label ID
+	 */
+	private function labelRenames(array $labels, array $refs, array $existing): array {
+		$titles = array_map(fn (Label $label) => $label->getTitle(), $existing);
+		$renames = [];
+		foreach ($labels as $wanted) {
+			$labelRef = $refs[$wanted->ref] ?? null;
+			$label = $labelRef === null ? null : $existing[$labelRef->getObjectId()] ?? null;
+			if ($label !== null && $label->getTitle() !== $wanted->title
+				&& self::valuesHash($label->getTitle(), $label->getColor()) === $labelRef->getStoredHash()) {
+				$renames[$label->getId()] = $wanted->title;
+			}
+		}
+		do {
+			$final = array_replace($titles, $renames);
+			$blocked = array_filter($renames, fn (string $title, int $id) => in_array($title, array_diff_key($final, [$id => true]), true), ARRAY_FILTER_USE_BOTH);
+			$renames = array_diff_key($renames, $blocked);
+		} while ($blocked !== []);
+		return $renames;
 	}
 
 	/**
@@ -398,9 +432,9 @@ class BoardImporter implements IBoardImporter {
 	 * Writes the card with its labels and assignments in one transaction,
 	 * then its attachments: sharing a file runs the server's share and
 	 * mount listeners, which must not run inside a transaction (a failed
-	 * statement they recover from aborts it on PostgreSQL). Until the
-	 * attachments are written the reference has no source hash, so a
-	 * repeat completes the card.
+	 * statement they recover from aborts it on PostgreSQL). Until all
+	 * attachments are written the reference doesn't hold the source's hash,
+	 * so a repeat completes the card.
 	 *
 	 * @param ?array{ref: ImportRef, card: ?Card, relations: array{labels: list<string>, assignees: list<string>, files: array<int, int>}} $held
 	 * @param array<int, true> $stackIds the stacks the call wrote to
@@ -417,10 +451,10 @@ class BoardImporter implements IBoardImporter {
 		if ($write instanceof ImportResult) {
 			return $write;
 		}
-		[$entity, $cardRef, $created] = $write;
+		[$entity, $cardRef, $unindexed] = $write;
 		$cardId = $entity->getId();
 		$stackIds[$entity->getStackId()] = true;
-		$this->fullTextSearch->handle($created ? new CardCreatedEvent($entity) : new CardUpdatedEvent($entity));
+		$this->fullTextSearch->handle($unindexed ? new CardCreatedEvent($entity) : new CardUpdatedEvent($entity));
 
 		$failure = null;
 		try {
@@ -432,10 +466,12 @@ class BoardImporter implements IBoardImporter {
 		$stored = $this->cardMapper->find($cardId, false);
 		$relations = $this->relations($context, [$cardId])[$cardId];
 		$hash = $this->canonicalHash($context, $card->ref, $stored, $relations);
+		$written = ['labels' => $card->labels, 'assignees' => $card->assignees, 'files' => array_fill_keys($card->files, 0)];
 		if ($failure !== null) {
+			$written['files'] = $relations['files'];
+			$this->updateRef($cardRef, $this->fingerprint($context, $card->ref, $entity, $written, true), self::UNFINISHED);
 			return new ImportResult(ImportResult::STATUS_ERROR, $cardId, $hash, $failure->errorCode, $failure->errorMessage);
 		}
-		$written = ['labels' => $card->labels, 'assignees' => $card->assignees, 'files' => array_fill_keys($card->files, 0)];
 		$this->updateRef($cardRef, $this->fingerprint($context, $card->ref, $entity, $written, true), $card->sha256);
 		return ImportResult::ok($cardId, $hash);
 	}
@@ -484,24 +520,33 @@ class BoardImporter implements IBoardImporter {
 	/**
 	 * Writes the card, its labels and assignments, or answers without a write
 	 *
-	 * @return ImportResult|array{0: Card, 1: ImportRef, 2: bool} the result, or the written card, its reference and whether it is new
+	 * @return ImportResult|array{0: Card, 1: ImportRef, 2: bool} the result, or the written card, its reference and whether the search index doesn't know it
 	 * @throws EntryException
 	 */
 	private function writeCard(string $app, BoardContext $context, ImportCard $card): ImportResult|array {
 		$boardId = $context->board->getId();
 		$cardRef = $this->refMapper->findByRef($app, ImportRef::KIND_CARD, $boardId, $card->ref);
 		$written = ['labels' => $card->labels, 'assignees' => $card->assignees, 'files' => []];
-		if ($cardRef === null) {
-			if ($card->mode === ImportCard::MODE_NEW_VERSION) {
+		$entity = $cardRef === null ? null : $this->findCard($cardRef->getObjectId());
+		$removed = $cardRef?->getState() === ImportRef::STATE_REMOVED;
+		if ($cardRef === null || ($entity === null && $removed)) {
+			if ($cardRef === null && $card->mode === ImportCard::MODE_NEW_VERSION) {
 				throw EntryException::error(ImportResult::ERROR_NOT_FOUND, 'The card was not imported');
 			}
 			$entity = $this->insertCard($context, $card);
 			$this->writeLabelsAndAssignees($context, $entity->getId(), $card);
-			$cardRef = $this->insertRef($app, ImportRef::KIND_CARD, $boardId, $card->ref, $entity->getId(), $this->fingerprint($context, $card->ref, $entity, $written, false));
+			$fingerprint = $this->fingerprint($context, $card->ref, $entity, $written, false);
+			if ($cardRef === null) {
+				$cardRef = $this->insertRef($app, ImportRef::KIND_CARD, $boardId, $card->ref, $entity->getId(), $fingerprint);
+			} else {
+				$cardRef->setObjectId($entity->getId());
+				$cardRef->setState(ImportRef::STATE_ACTIVE);
+				$cardRef->setSourceHash(null);
+				$this->updateRef($cardRef, $fingerprint);
+			}
 			return [$entity, $cardRef, true];
 		}
 
-		$entity = $this->findCard($cardRef->getObjectId());
 		if ($entity === null) {
 			throw EntryException::conflict(ImportResult::ERROR_CHANGED, 'The card was deleted in Deck', $cardRef->getObjectId());
 		}
@@ -510,11 +555,11 @@ class BoardImporter implements IBoardImporter {
 		if ($this->changedInDeck($context, $entity, $relations, $cardRef)) {
 			throw EntryException::conflict(ImportResult::ERROR_CHANGED, 'The card was changed in Deck', $entity->getId(), $current);
 		}
-		if ($cardRef->getState() === ImportRef::STATE_REMOVED) {
+		if ($removed) {
 			$entity->setDeletedAt(0);
 		} elseif ($card->sha256 === $cardRef->getSourceHash()) {
 			return ImportResult::ok($entity->getId(), $current);
-		} elseif ($card->mode === ImportCard::MODE_CREATE && $cardRef->getSourceHash() !== null) {
+		} elseif ($card->mode === ImportCard::MODE_CREATE && !in_array($cardRef->getSourceHash(), [null, self::UNFINISHED], true)) {
 			throw EntryException::conflict(ImportResult::ERROR_EXISTS, 'The card exists with other content', $entity->getId(), $current);
 		}
 
@@ -523,7 +568,7 @@ class BoardImporter implements IBoardImporter {
 		$cardRef->setState(ImportRef::STATE_ACTIVE);
 		$cardRef->setSourceHash(null);
 		$this->updateRef($cardRef, $this->fingerprint($context, $card->ref, $entity, $written, false));
-		return [$entity, $cardRef, false];
+		return [$entity, $cardRef, $removed];
 	}
 
 	private function insertCard(BoardContext $context, ImportCard $card): Card {
@@ -569,6 +614,9 @@ class BoardImporter implements IBoardImporter {
 		$this->cardMapper->update($entity);
 		if ($this->isPast($card->due)) {
 			$this->cardMapper->markNotified($entity);
+		}
+		if ($card->done !== null) {
+			$this->notificationHelper->markDuedateAsRead($entity);
 		}
 	}
 
@@ -779,12 +827,12 @@ class BoardImporter implements IBoardImporter {
 	 * Fingerprint of a card, to tell whether somebody changed it in Deck:
 	 * the canonical form without the order, which Deck renumbers for the
 	 * whole stack when one card moves, and without the files as long as
-	 * they are not all attached
+	 * the import has not tried to attach them
 	 *
 	 * @param array{labels: list<string>, assignees: list<string>, files: array<int, int>} $relations
 	 */
-	private function fingerprint(BoardContext $context, string $ref, Card $card, array $relations, bool $finished): string {
-		return $this->hashCard($context, $ref, $card, $relations, 0, $finished ? array_keys($relations['files']) : []);
+	private function fingerprint(BoardContext $context, string $ref, Card $card, array $relations, bool $withFiles): string {
+		return $this->hashCard($context, $ref, $card, $relations, 0, $withFiles ? array_keys($relations['files']) : []);
 	}
 
 	/**
@@ -905,6 +953,7 @@ class BoardImporter implements IBoardImporter {
 
 		$card->setDeletedAt($this->timeFactory->getTime());
 		$this->cardMapper->update($card);
+		$this->notificationHelper->markDuedateAsRead($card);
 		$cardRef->setState(ImportRef::STATE_REMOVED);
 		$cardRef->setUpdatedAt($this->timeFactory->getTime());
 		$this->refMapper->update($cardRef);
@@ -1115,6 +1164,7 @@ class BoardImporter implements IBoardImporter {
 			throw new ImportException(ImportException::NOT_FOUND, 'The board does not exist');
 		}
 		$boardRef = $this->refMapper->findBoard($boardId);
+		$this->boardMapper->flushCache($boardId);
 		try {
 			$board = $this->boardMapper->find($boardId);
 		} catch (DoesNotExistException) {
