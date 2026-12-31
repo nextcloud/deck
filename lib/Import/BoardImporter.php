@@ -459,8 +459,8 @@ class BoardImporter implements IBoardImporter {
 		$failure = null;
 		try {
 			$this->writeFiles($context->board, $cardId, $card->files, $files);
-		} catch (EntryException $e) {
-			$failure = $e->result;
+		} catch (\Throwable $e) {
+			$failure = $e;
 		}
 
 		$stored = $this->cardMapper->find($cardId, false);
@@ -470,7 +470,10 @@ class BoardImporter implements IBoardImporter {
 		if ($failure !== null) {
 			$written['files'] = $relations['files'];
 			$this->updateRef($cardRef, $this->fingerprint($context, $card->ref, $entity, $written, true), self::UNFINISHED);
-			return new ImportResult(ImportResult::STATUS_ERROR, $cardId, $hash, $failure->errorCode, $failure->errorMessage);
+			if (!$failure instanceof EntryException) {
+				throw $failure;
+			}
+			return new ImportResult(ImportResult::STATUS_ERROR, $cardId, $hash, $failure->result->errorCode, $failure->result->errorMessage);
 		}
 		$this->updateRef($cardRef, $this->fingerprint($context, $card->ref, $entity, $written, true), $card->sha256);
 		return ImportResult::ok($cardId, $hash);
@@ -563,7 +566,7 @@ class BoardImporter implements IBoardImporter {
 			throw EntryException::conflict(ImportResult::ERROR_EXISTS, 'The card exists with other content', $entity->getId(), $current);
 		}
 
-		$this->updateCard($context, $entity, $card);
+		$this->updateCard($context, $entity, $card, $removed);
 		$this->writeLabelsAndAssignees($context, $entity->getId(), $card);
 		$cardRef->setState(ImportRef::STATE_ACTIVE);
 		$cardRef->setSourceHash(null);
@@ -594,7 +597,7 @@ class BoardImporter implements IBoardImporter {
 		return $entity;
 	}
 
-	private function updateCard(BoardContext $context, Card $entity, ImportCard $card): void {
+	private function updateCard(BoardContext $context, Card $entity, ImportCard $card, bool $restored): void {
 		$entity->setTitle($card->title);
 		$entity->setDescription($card->description);
 		$entity->setStackId($context->stackIds[$card->stackRef]);
@@ -605,14 +608,15 @@ class BoardImporter implements IBoardImporter {
 		if (self::time($entity->getStartdate()) !== self::time($card->start)) {
 			$entity->setStartdate(self::mutable($card->start));
 		}
-		if (self::time($entity->getDuedate()) !== self::time($card->due)) {
+		$dueChanged = self::time($entity->getDuedate()) !== self::time($card->due);
+		if ($dueChanged) {
 			$entity->setDuedate(self::mutable($card->due));
 		}
 		if (self::time($entity->getDone()) !== self::time($card->done)) {
 			$entity->setDone(self::mutable($card->done));
 		}
 		$this->cardMapper->update($entity);
-		if ($this->isPast($card->due)) {
+		if (($dueChanged || $restored) && $this->isPast($card->due)) {
 			$this->cardMapper->markNotified($entity);
 		}
 		if ($card->done !== null) {
@@ -685,18 +689,25 @@ class BoardImporter implements IBoardImporter {
 	}
 
 	/**
-	 * Makes $fileIds the card's file attachments
+	 * Makes $fileIds the card's file attachments. A file that fails doesn't
+	 * keep the others from being attached or detached.
 	 *
 	 * @param list<int> $fileIds
 	 * @param array<int, array{0: Node, 1: string}> $resolved the files that weren't attached yet
-	 * @throws EntryException
+	 * @throws \Throwable the first failure, an EntryException for a file that is unavailable
 	 */
 	private function writeFiles(Board $board, int $cardId, array $fileIds, array $resolved): void {
 		$attached = $this->cardFiles([$cardId])[$cardId] ?? [];
+		$failure = null;
 		foreach ($fileIds as $fileId) {
-			if (!isset($attached[$fileId])) {
+			if (isset($attached[$fileId])) {
+				continue;
+			}
+			try {
 				[$node, $sharer] = $resolved[$fileId] ?? $this->resolveFiles($board, [$fileId])[$fileId];
 				$this->attachFile($board, $cardId, $fileId, $node, $sharer);
+			} catch (\Throwable $e) {
+				$failure ??= $e;
 			}
 		}
 		foreach (array_diff_key($attached, array_flip($fileIds)) as $fileId => $shareId) {
@@ -704,8 +715,11 @@ class BoardImporter implements IBoardImporter {
 				$this->shareManager->deleteShare($this->shareProvider->getShareById((string)$shareId));
 			} catch (\Exception $e) {
 				$this->logger->info('Imported file attachment could not be removed', ['exception' => $e, 'fileId' => $fileId, 'cardId' => $cardId]);
-				throw EntryException::error(ImportResult::ERROR_FILE_UNAVAILABLE, 'File ' . $fileId . ' could not be detached');
+				$failure ??= EntryException::error(ImportResult::ERROR_FILE_UNAVAILABLE, 'File ' . $fileId . ' could not be detached');
 			}
+		}
+		if ($failure !== null) {
+			throw $failure;
 		}
 	}
 
@@ -991,19 +1005,25 @@ class BoardImporter implements IBoardImporter {
 			});
 		}
 
-		foreach ($managed as $ref => $aclRef) {
-			if (!isset($wanted[$ref])) {
+		$failure = null;
+		foreach (array_diff_key($managed, $wanted) as $aclRef) {
+			try {
 				$change = $this->atomic(fn () => $this->removeAccess($aclRef), $this->db);
 				if ($change !== null) {
-					$this->accessChanged($change[0], $change[1]);
 					$changed = true;
+					$this->accessChanged($change[0], $change[1]);
 				}
+			} catch (\Throwable $e) {
+				$failure ??= $e;
 			}
 		}
 
 		if ($changed) {
 			$this->boardMapper->flushCache($boardId);
 			$this->changeHelper->boardChanged($boardId);
+		}
+		if ($failure !== null) {
+			throw $failure;
 		}
 		return $results;
 	}

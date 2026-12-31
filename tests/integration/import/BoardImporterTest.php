@@ -30,6 +30,7 @@ use OCA\Deck\Service\BoardService;
 use OCA\Deck\Service\CardService;
 use OCA\Deck\Service\PermissionService;
 use OCA\Deck\Service\StackService;
+use OCA\Files_Sharing\Event\UserShareAccessUpdatedEvent;
 use OCP\Activity\IConsumer;
 use OCP\Activity\IEvent as IActivityEvent;
 use OCP\Activity\IManager as IActivityManager;
@@ -441,17 +442,50 @@ class BoardImporterTest extends \Test\TestCase {
 		$board = $this->ensureBoard();
 		$card = $this->card('task-1', ['files' => [$this->fileId]]);
 		$first = $this->importUnfinished($board['board_id'], $card);
-		$node = Server::get(IRootFolder::class)->getUserFolder(self::ALICE)->newFile('Notes ' . $this->getUniqueID() . '.txt', 'notes');
-		$shareManager = Server::get(IShareManager::class);
-		$this->actAs(self::OWNER);
-		$shareManager->createShare($shareManager->newShare()->setNode($node)->setShareType(IShare::TYPE_DECK)
-			->setSharedWith((string)$first->cardId)->setPermissions(Constants::PERMISSION_READ)->setSharedBy(self::ALICE));
-		$this->actAs(null);
+		$added = $this->attachInDeck($first->cardId);
 
 		[$repeat] = $this->importer->importCards(self::APP, $board['board_id'], [$card]);
 
 		$this->assertSame(ImportResult::ERROR_CHANGED, $repeat->errorCode);
-		$this->assertSame([$node->getId()], array_map(fn (array $share) => (int)$share['file_source'], $this->deckShares($first->cardId)));
+		$this->assertSame([$added], array_map(fn (array $share) => (int)$share['file_source'], $this->deckShares($first->cardId)));
+	}
+
+	public function testAttachmentAddedAfterAnUnexpectedFailureIsKept(): void {
+		$board = $this->ensureBoard();
+		$card = $this->card('task-1', ['files' => [$this->fileId]]);
+		$this->whileListening(BeforeShareCreatedEvent::class, fn () => throw new \Error('A listener of another app fails'), function () use ($board, $card, &$first): void {
+			[$first] = $this->importer->importCards(self::APP, $board['board_id'], [$card]);
+		});
+		$this->assertSame(ImportResult::ERROR_INTERNAL, $first->errorCode);
+		$cardId = (int)$this->importer->statCards(self::APP, $board['board_id'], ['task-1'], false)[0]->cardId;
+		$added = $this->attachInDeck($cardId);
+
+		[$repeat] = $this->importer->importCards(self::APP, $board['board_id'], [$card]);
+
+		$this->assertSame(ImportResult::ERROR_CHANGED, $repeat->errorCode);
+		$this->assertSame([$added], array_map(fn (array $share) => (int)$share['file_source'], $this->deckShares($cardId)));
+	}
+
+	public function testAFailingFileKeepsNoOtherFromBeingWritten(): void {
+		$board = $this->ensureBoard();
+		$folder = Server::get(IRootFolder::class)->getUserFolder(self::ALICE);
+		$dropped = $folder->newFile('Dropped ' . $this->getUniqueID() . '.txt', 'dropped')->getId();
+		$added = $folder->newFile('Added ' . $this->getUniqueID() . '.txt', 'added')->getId();
+		$this->importer->importCards(self::APP, $board['board_id'], [$this->card('task-1', ['files' => [$dropped]])]);
+
+		$this->whileListening(BeforeShareCreatedEvent::class, function (BeforeShareCreatedEvent $event): void {
+			if ($event->getShare()->getNodeId() === $this->fileId) {
+				$event->setError('This file may not be shared');
+				$event->stopPropagation();
+			}
+		}, function () use ($board, $added, &$result): void {
+			[$result] = $this->importer->importCards(self::APP, $board['board_id'], [
+				$this->card('task-1', ['files' => [$this->fileId, $added], 'mode' => ImportCard::MODE_NEW_VERSION]),
+			]);
+		});
+
+		$this->assertSame(ImportResult::ERROR_FILE_UNAVAILABLE, $result->errorCode);
+		$this->assertSame([$added], array_map(fn (array $share) => (int)$share['file_source'], $this->deckShares($result->cardId)));
 	}
 
 	public function testRemovedCardIsImportedAgainAfterItWasPurged(): void {
@@ -786,6 +820,47 @@ class BoardImporterTest extends \Test\TestCase {
 		$this->assertFalse($this->cardMapper->find($card->cardId, false)->getNotified(), 'due after the board was shared');
 	}
 
+	public function testANewVersionLeavesTheOverdueNotificationOfAnUnchangedDueDate(): void {
+		$board = $this->ensureBoard();
+		$due = new \DateTimeImmutable('-1 hour');
+		[$card] = $this->importer->importCards(self::APP, $board['board_id'], [$this->card('task-1', ['due' => $due])]);
+		// The state of a card that became due after its import
+		$qb = $this->db->getQueryBuilder();
+		$qb->update('deck_cards')
+			->set('notified', $qb->createNamedParameter(false, IQueryBuilder::PARAM_BOOL))
+			->where($qb->expr()->eq('id', $qb->createNamedParameter($card->cardId, IQueryBuilder::PARAM_INT)))
+			->executeStatement();
+		$newVersion = fn (string $title, \DateTimeImmutable $due) => $this->importer->importCards(self::APP, $board['board_id'], [
+			$this->card('task-1', ['title' => $title, 'due' => $due, 'mode' => ImportCard::MODE_NEW_VERSION]),
+		]);
+
+		$newVersion('Ship it today', $due);
+		$this->assertFalse($this->cardMapper->find($card->cardId, false)->getNotified(), 'the same due date');
+
+		$newVersion('Ship it now', new \DateTimeImmutable('-2 hours'));
+		$this->assertTrue($this->cardMapper->find($card->cardId, false)->getNotified(), 'another due date in the past');
+	}
+
+	public function testSetAccessRemovesTheOtherSharesWhenOneFails(): void {
+		$board = $this->ensureBoard();
+		$this->importer->setAccess(self::APP, $board['board_id'], [
+			new ImportAccess(ImportAccess::TYPE_USER, self::ALICE, true, false, false),
+			new ImportAccess(ImportAccess::TYPE_USER, self::BOB, true, false, false),
+		]);
+		$this->setLastModified($board['board_id'], 1000);
+		$failure = new \RuntimeException('A listener of another app fails');
+
+		try {
+			$this->whileListening(UserShareAccessUpdatedEvent::class, fn () => throw $failure, fn () => $this->importer->setAccess(self::APP, $board['board_id'], []));
+			$this->fail('The failure is not reported');
+		} catch (\RuntimeException $e) {
+			$this->assertSame($failure, $e);
+		}
+
+		$this->assertSame([], Server::get(AclMapper::class)->findAll($board['board_id']));
+		$this->assertGreaterThan(1000, Server::get(BoardMapper::class)->find($board['board_id'])->getLastModified());
+	}
+
 	public function testSetAccessRemovesTheShareOfAGroupThatIsGone(): void {
 		$board = $this->ensureBoard();
 		$groupBackend = new \Test\Util\Group\Dummy();
@@ -808,12 +883,7 @@ class BoardImporterTest extends \Test\TestCase {
 		$board = $this->ensureBoard();
 		$acl = [new ImportAccess(ImportAccess::TYPE_USER, self::CAROL, true, false, false)];
 		$this->importer->setAccess(self::APP, $board['board_id'], $acl);
-		$qb = $this->db->getQueryBuilder();
-		$qb->update('deck_boards')
-			->set('last_modified', $qb->createNamedParameter(1000, IQueryBuilder::PARAM_INT))
-			->where($qb->expr()->eq('id', $qb->createNamedParameter($board['board_id'], IQueryBuilder::PARAM_INT)))
-			->executeStatement();
-		Server::get(BoardMapper::class)->flushCache();
+		$this->setLastModified($board['board_id'], 1000);
 
 		$results = $this->importer->setAccess(self::APP, $board['board_id'], $acl);
 
@@ -937,6 +1007,40 @@ class BoardImporterTest extends \Test\TestCase {
 		$this->assertSame(ImportResult::ERROR_FILE_UNAVAILABLE, $result->errorCode);
 		$this->assertNotNull($result->cardId);
 		return $result;
+	}
+
+	/**
+	 * Attaches a new file to a card as a user does in Deck
+	 *
+	 * @return int the file ID
+	 */
+	private function attachInDeck(int $cardId): int {
+		$node = Server::get(IRootFolder::class)->getUserFolder(self::ALICE)->newFile('Notes ' . $this->getUniqueID() . '.txt', 'notes');
+		$shareManager = Server::get(IShareManager::class);
+		$this->actAs(self::OWNER);
+		$shareManager->createShare($shareManager->newShare()->setNode($node)->setShareType(IShare::TYPE_DECK)
+			->setSharedWith((string)$cardId)->setPermissions(Constants::PERMISSION_READ)->setSharedBy(self::ALICE));
+		$this->actAs(null);
+		return $node->getId();
+	}
+
+	private function whileListening(string $eventClass, callable $listener, callable $call): void {
+		$dispatcher = Server::get(IEventDispatcher::class);
+		$dispatcher->addListener($eventClass, $listener);
+		try {
+			$call();
+		} finally {
+			$dispatcher->removeListener($eventClass, $listener);
+		}
+	}
+
+	private function setLastModified(int $boardId, int $time): void {
+		$qb = $this->db->getQueryBuilder();
+		$qb->update('deck_boards')
+			->set('last_modified', $qb->createNamedParameter($time, IQueryBuilder::PARAM_INT))
+			->where($qb->expr()->eq('id', $qb->createNamedParameter($boardId, IQueryBuilder::PARAM_INT)))
+			->executeStatement();
+		Server::get(BoardMapper::class)->flushCache();
 	}
 
 	private function setArchived(int $boardId, bool $archived): void {
