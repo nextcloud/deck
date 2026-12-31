@@ -5,6 +5,14 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## 1.18.8
+### Changed
+* [stable34] enh: validate datetime fields by @backportbot[bot] in https://github.com/nextcloud/deck/pull/8784
+
+### Fixed
+* [stable34] fix: use automatic text direction for comment input by @backportbot[bot] in https://github.com/nextcloud/deck/pull/8048
+* [stable34] import on file by @backportbot[bot] in https://github.com/nextcloud/deck/pull/8998
+
 ## 1.18.7
 ### Changed
 * [stable34] build: remove unneeded directory from app archive by @backportbot[bot] in https://github.com/nextcloud/deck/pull/8624
