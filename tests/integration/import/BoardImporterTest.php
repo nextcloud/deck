@@ -201,6 +201,22 @@ class BoardImporterTest extends \Test\TestCase {
 		$this->assertArrayHasKey('category2', $result['labels']);
 	}
 
+	public function testEnsureBoardKeepsOneLabelPerRef(): void {
+		$board = $this->ensureBoard('Launch plan', [new ImportLabel('category1', 'Marketing', 'f1db50')]);
+
+		$result = $this->ensureBoard('Launch plan', [
+			new ImportLabel('category2', 'Marketing', 'f1db50'),
+			new ImportLabel('category1', 'Sales', 'e9322d'),
+		]);
+
+		$this->assertSame([], $result['changed']);
+		$this->assertSame($board['labels']['category1'], $result['labels']['category1']);
+		$this->assertNotSame($result['labels']['category1'], $result['labels']['category2']);
+		$labelMapper = Server::get(LabelMapper::class);
+		$this->assertSame('Sales', $labelMapper->find($result['labels']['category1'])->getTitle());
+		$this->assertSame('Marketing', $labelMapper->find($result['labels']['category2'])->getTitle());
+	}
+
 	public function testEnsureBoardRefusesInvalidInput(): void {
 		$result = $this->importer->ensureBoard(self::APP, $this->boardRef, 'nobody-' . $this->getUniqueID(), 'Plan', '0082c9',
 			new \DateTimeImmutable(), [], []);
@@ -423,6 +439,35 @@ class BoardImporterTest extends \Test\TestCase {
 		$this->assertSame(3, $pages);
 	}
 
+	public function testListValuesAreComparedExactly(): void {
+		$board = $this->ensureBoard('Launch plan', [new ImportLabel('1', 'One', 'f1db50'), new ImportLabel('1.0', 'Two', 'e9322d')]);
+
+		[$result] = $this->importer->importCards(self::APP, $board['board_id'], [$this->card('task-1', ['labels' => ['1', '1.0']])]);
+
+		$this->assertSame(ImportResult::STATUS_OK, $result->status, (string)$result->errorMessage);
+		$this->assertCount(2, Server::get(LabelMapper::class)->findAssignedLabelsForCard($result->cardId));
+	}
+
+	public function testTextThatIsNotUtf8IsRefused(): void {
+		$board = $this->ensureBoard();
+		$sha256 = str_repeat('0', 64);
+
+		$results = $this->importer->importCards(self::APP, $board['board_id'], [
+			$this->card("task-\xff", ['sha256' => $sha256]),
+			$this->card('task-1', ['title' => "Ship \xff", 'sha256' => $sha256]),
+			$this->card('task-2', ['description' => "Notes \xff", 'sha256' => $sha256]),
+			$this->card('task-3'),
+		]);
+
+		$this->assertSame([ImportResult::ERROR_INVALID, ImportResult::ERROR_INVALID, ImportResult::ERROR_INVALID, null],
+			array_map(fn (ImportResult $r) => $r->errorCode, $results));
+		$this->assertSame(['task-3'], $this->importer->listCards(self::APP, $board['board_id'], '', 10)['entries'], 'a refused card leaves nothing behind');
+
+		$refused = $this->importer->ensureBoard(self::APP, $this->boardRef . '-other', self::OWNER, "Plan \xff", '0082c9',
+			new \DateTimeImmutable(), [], []);
+		$this->assertSame(ImportResult::ERROR_INVALID, $refused['error']['code']);
+	}
+
 	public function testInvalidCardsAreRefusedAndWriteNothing(): void {
 		$board = $this->ensureBoard();
 		$rows = $this->rowCounts(['deck_cards', 'deck_import_refs']) + ['attachments' => $this->deckShareCount()];
@@ -451,6 +496,38 @@ class BoardImporterTest extends \Test\TestCase {
 			ImportResult::ERROR_INVALID,
 		], array_map(fn (ImportResult $r) => $r->errorCode, $results));
 		$this->assertSame($rows, $this->rowCounts(['deck_cards', 'deck_import_refs']) + ['attachments' => $this->deckShareCount()], 'a failed card leaves nothing behind');
+	}
+
+	public function testUserIdsInAnotherCaseAreRefused(): void {
+		$userManager = Server::get(IUserManager::class);
+		$backend = new \OC\User\Database();
+		$userManager->registerBackend($backend);
+		$uid = 'deck-import-' . $this->getUniqueID();
+		$backend->createUser($uid, $this->getUniqueID() . '-Aa1!');
+		$other = ucfirst($uid);
+		try {
+			$this->assertTrue($userManager->userExists($other), 'the user backend ignores case');
+
+			$refused = $this->importer->ensureBoard(self::APP, $this->boardRef . '-other', $other, 'Plan', '0082c9',
+				new \DateTimeImmutable(), [], []);
+			$this->assertSame(ImportResult::ERROR_UNKNOWN_USER, $refused['error']['code'] ?? null);
+
+			$board = $this->ensureBoard();
+			$results = $this->importer->importCards(self::APP, $board['board_id'], [
+				$this->card('task-1', ['createdBy' => $other]),
+				$this->card('task-2', ['assignees' => [$other]]),
+				$this->card('task-3', ['createdBy' => $uid, 'assignees' => [$uid]]),
+			]);
+			$this->assertSame([ImportResult::ERROR_UNKNOWN_USER, ImportResult::ERROR_UNKNOWN_USER, null],
+				array_map(fn (ImportResult $r) => $r->errorCode, $results));
+
+			[$shared] = $this->importer->setAccess(self::APP, $board['board_id'],
+				[new ImportAccess(ImportAccess::TYPE_USER, $other, true, false, false)]);
+			$this->assertSame(ImportResult::ERROR_UNKNOWN_USER, $shared->errorCode);
+		} finally {
+			$backend->deleteUser($uid);
+			$userManager->removeBackend($backend);
+		}
 	}
 
 	public function testBoardsOfOthersAreRefused(): void {
