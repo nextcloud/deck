@@ -24,7 +24,10 @@ namespace OCA\Deck\Import;
  * up to date.
  *
  * Nothing the importer wrote is overwritten after somebody changed it in
- * Deck: such a card answers `changed` and keeps the user's version.
+ * Deck: such a card answers `changed` and keeps the user's version. The
+ * order is the exception, as Deck renumbers all cards or stacks when one
+ * is moved: another order alone is no change and lasts until the source
+ * sends a new version.
  *
  * The API has no user context and checks no Deck permissions: the caller
  * authorizes the importing app. It only changes boards the same app

@@ -44,6 +44,7 @@ use OCP\IUserSession;
 use OCP\Mail\IMailer;
 use OCP\Mail\IMessage;
 use OCP\Server;
+use OCP\Share\Events\BeforeShareCreatedEvent;
 use OCP\Share\IShare;
 
 /**
@@ -367,27 +368,100 @@ class BoardImporterTest extends \Test\TestCase {
 	public function testUnfinishedWriteIsCompletedByARepeat(): void {
 		$board = $this->ensureBoard();
 		$card = $this->card('task-1', ['files' => [$this->fileId]]);
-		[$first] = $this->importer->importCards(self::APP, $board['board_id'], [$card]);
-		// A write that stopped before its attachments: no source hash, no share
-		$qb = $this->db->getQueryBuilder();
-		$qb->update('deck_import_refs')
-			->set('source_hash', $qb->createNamedParameter(null))
-			->where($qb->expr()->eq('object_id', $qb->createNamedParameter($first->cardId, IQueryBuilder::PARAM_INT)))
-			->andWhere($qb->expr()->eq('kind', $qb->createNamedParameter('card')))
-			->executeStatement();
-		$qb = $this->db->getQueryBuilder();
-		$qb->delete('share')
-			->where($qb->expr()->eq('share_type', $qb->createNamedParameter(IShare::TYPE_DECK, IQueryBuilder::PARAM_INT)))
-			->andWhere($qb->expr()->eq('share_with', $qb->createNamedParameter((string)$first->cardId)))
-			->executeStatement();
+		$first = $this->importUnfinished($board['board_id'], $card);
 
 		[$stat] = $this->importer->statCards(self::APP, $board['board_id'], ['task-1'], true);
 		$this->assertFalse($stat->changed);
+		$this->assertSame($first->sha256, $stat->sha256);
 		[$repeat] = $this->importer->importCards(self::APP, $board['board_id'], [$card]);
 
 		$this->assertSame(ImportResult::STATUS_OK, $repeat->status, (string)$repeat->errorMessage);
+		$this->assertSame($first->cardId, $repeat->cardId);
 		$this->assertSame($card->sha256, $repeat->sha256);
 		$this->assertCount(1, $this->deckShares($first->cardId));
+	}
+
+	public function testEditOfAnUnfinishedCardIsKept(): void {
+		$board = $this->ensureBoard();
+		$card = $this->card('task-1', ['files' => [$this->fileId]]);
+		$first = $this->importUnfinished($board['board_id'], $card);
+		$stored = $this->cardMapper->find($first->cardId, false);
+		$stored->setTitle('Edited by Alice');
+		$this->cardMapper->update($stored);
+
+		$this->assertTrue($this->importer->statCards(self::APP, $board['board_id'], ['task-1'], false)[0]->changed);
+		[$repeat] = $this->importer->importCards(self::APP, $board['board_id'], [$card]);
+		[$removed] = $this->importer->removeCards(self::APP, $board['board_id'], ['task-1']);
+
+		$this->assertSame(ImportResult::ERROR_CHANGED, $repeat->errorCode);
+		$this->assertSame(ImportResult::ERROR_CHANGED, $removed->errorCode);
+		$this->assertSame('Edited by Alice', $this->cardMapper->find($first->cardId, false)->getTitle());
+	}
+
+	public function testMovingCardsAndStacksIsNoChange(): void {
+		$stacks = [new ImportStack('a', 'A', 0), new ImportStack('b', 'B', 1), new ImportStack('c', 'C', 2)];
+		$board = $this->ensureBoard('Launch plan', null, $stacks);
+		$cards = array_map(fn (int $order) => $this->card('task-' . $order, ['stackRef' => 'a', 'order' => $order]), [0, 1, 2]);
+		$results = $this->importer->importCards(self::APP, $board['board_id'], $cards);
+		$this->actAs(self::OWNER);
+		Server::get(CardService::class)->reorder($results[2]->cardId, $board['stacks']['a'], 0);
+		Server::get(StackService::class)->reorder($board['stacks']['c'], 0);
+		$this->actAs(null);
+
+		$stats = $this->importer->statCards(self::APP, $board['board_id'], ['task-0', 'task-1', 'task-2'], false);
+		$this->assertSame([false, false, false], array_map(fn (ImportCardStat $stat) => $stat->changed, $stats));
+		$this->importer->importCards(self::APP, $board['board_id'], $cards);
+		$this->assertSame(0, $this->cardMapper->find($results[2]->cardId, false)->getOrder(), 'a repeat keeps the order of Deck');
+		$this->assertSame([], $this->ensureBoard('Launch plan', null, $stacks)['changed']);
+		$stackMapper = Server::get(StackMapper::class);
+		$this->assertSame(0, $stackMapper->find($board['stacks']['c'])->getOrder(), 'a repeat keeps the order of Deck');
+
+		[$updated] = $this->importer->importCards(self::APP, $board['board_id'], [
+			$this->card('task-1', ['stackRef' => 'a', 'order' => 1, 'title' => 'New', 'mode' => ImportCard::MODE_NEW_VERSION]),
+		]);
+		$renamed = $this->ensureBoard('Launch plan', null, [new ImportStack('a', 'A2', 0), new ImportStack('b', 'B', 1), new ImportStack('c', 'C', 3)]);
+
+		$this->assertSame(ImportResult::STATUS_OK, $updated->status, (string)$updated->errorMessage);
+		$this->assertSame([], $renamed['changed']);
+		$this->assertSame('A2', $stackMapper->find($board['stacks']['a'])->getTitle());
+		$this->assertSame(3, $stackMapper->find($board['stacks']['c'])->getOrder());
+	}
+
+	public function testAFailingEntryKeepsTheOthers(): void {
+		$board = $this->ensureBoard();
+		$failing = true;
+		$listener = function () use (&$failing): void {
+			if ($failing) {
+				throw new \Error('A listener of another app fails');
+			}
+		};
+		Server::get(IEventDispatcher::class)->addListener(BeforeShareCreatedEvent::class, $listener);
+
+		try {
+			$results = $this->importer->importCards(self::APP, $board['board_id'], [
+				$this->card('task-1'),
+				$this->card('task-2', ['files' => [$this->fileId]]),
+				$this->card('task-3'),
+			]);
+		} finally {
+			$failing = false;
+		}
+
+		$this->assertSame([null, ImportResult::ERROR_INTERNAL, null], array_map(fn (ImportResult $r) => $r->errorCode, $results));
+		$this->assertSame(ImportResult::STATUS_OK, $this->importer->importCards(self::APP, $board['board_id'], [$this->card('task-2', ['files' => [$this->fileId]])])[0]->status);
+	}
+
+	public function testADeletedBoardIsRefused(): void {
+		$board = $this->ensureBoard();
+		$boardMapper = Server::get(BoardMapper::class);
+		$deleted = $boardMapper->find($board['board_id']);
+		$deleted->setDeletedAt(time());
+		$boardMapper->update($deleted);
+		$boardMapper->flushCache();
+
+		$this->assertSame(ImportResult::STATUS_CONFLICT, $this->ensureBoard()['status']);
+		$this->expectException(ImportException::class);
+		$this->importer->importCards(self::APP, $board['board_id'], [$this->card('task-1')]);
 	}
 
 	public function testUnchangedCardStatsWithoutHash(): void {
@@ -482,6 +556,7 @@ class BoardImporterTest extends \Test\TestCase {
 			$this->card('g', ['files' => [PHP_INT_MAX]]),
 			$this->card('h', ['title' => '']),
 			$this->card('i', ['assignees' => [self::ALICE, self::ALICE]]),
+			$this->card('j', ['sha256' => str_repeat('0', 64) . "\n"]),
 		]);
 
 		$this->assertSame([
@@ -492,6 +567,7 @@ class BoardImporterTest extends \Test\TestCase {
 			ImportResult::ERROR_INVALID,
 			ImportResult::ERROR_NOT_FOUND,
 			ImportResult::ERROR_FILE_UNAVAILABLE,
+			ImportResult::ERROR_INVALID,
 			ImportResult::ERROR_INVALID,
 			ImportResult::ERROR_INVALID,
 		], array_map(fn (ImportResult $r) => $r->errorCode, $results));
@@ -597,6 +673,28 @@ class BoardImporterTest extends \Test\TestCase {
 		]);
 		$this->assertSame(ImportResult::ERROR_CHANGED, $results[0]->errorCode, 'a share removed in Deck is not made again');
 		$this->assertNull($acl(Acl::PERMISSION_TYPE_GROUP, self::GROUP));
+	}
+
+	public function testSetAccessLeavesLaterOverdueCardsAlone(): void {
+		$board = $this->ensureBoard();
+		[$card] = $this->importer->importCards(self::APP, $board['board_id'], [$this->card('task-1', ['due' => new \DateTimeImmutable('+1 hour')])]);
+		$acl = [new ImportAccess(ImportAccess::TYPE_USER, self::ALICE, true, false, false)];
+		$becomesDue = function () use ($card): void {
+			$qb = $this->db->getQueryBuilder();
+			$qb->update('deck_cards')
+				->set('duedate', $qb->createNamedParameter(new \DateTime('-1 hour'), IQueryBuilder::PARAM_DATETIME_MUTABLE))
+				->set('notified', $qb->createNamedParameter(false, IQueryBuilder::PARAM_BOOL))
+				->where($qb->expr()->eq('id', $qb->createNamedParameter($card->cardId, IQueryBuilder::PARAM_INT)))
+				->executeStatement();
+		};
+
+		$becomesDue();
+		$this->importer->setAccess(self::APP, $board['board_id'], $acl);
+		$this->assertTrue($this->cardMapper->find($card->cardId, false)->getNotified(), 'due before the board was shared');
+
+		$becomesDue();
+		$this->importer->setAccess(self::APP, $board['board_id'], $acl);
+		$this->assertFalse($this->cardMapper->find($card->cardId, false)->getNotified(), 'due after the board was shared');
 	}
 
 	public function testRepeatedSetAccessWritesNothing(): void {
@@ -720,6 +818,26 @@ class BoardImporterTest extends \Test\TestCase {
 		return new ImportCard($ref, $fields['stackRef'], $fields['title'], $fields['description'], $fields['order'],
 			$fields['start'], $fields['due'], $fields['done'], $fields['created'], $fields['createdBy'],
 			$fields['assignees'], $fields['labels'], $fields['files'], $fields['sha256'], $fields['mode']);
+	}
+
+	/**
+	 * Imports a card on an archived board, which refuses its attachments
+	 */
+	private function importUnfinished(int $boardId, ImportCard $card): ImportResult {
+		$this->setArchived($boardId, true);
+		[$result] = $this->importer->importCards(self::APP, $boardId, [$card]);
+		$this->setArchived($boardId, false);
+		$this->assertSame(ImportResult::ERROR_FILE_UNAVAILABLE, $result->errorCode);
+		$this->assertNotNull($result->cardId);
+		return $result;
+	}
+
+	private function setArchived(int $boardId, bool $archived): void {
+		$boardMapper = Server::get(BoardMapper::class);
+		$board = $boardMapper->find($boardId);
+		$board->setArchived($archived);
+		$boardMapper->update($board);
+		$boardMapper->flushCache();
 	}
 
 	/**

@@ -36,6 +36,8 @@ final class ImportResult implements \JsonSerializable {
 	public const ERROR_UNKNOWN_LABEL = 'unknown_label';
 	/** A file doesn't exist or its owner may not share it */
 	public const ERROR_FILE_UNAVAILABLE = 'file_unavailable';
+	/** The entry failed unexpectedly; the server log has the details */
+	public const ERROR_INTERNAL = 'internal';
 
 	/**
 	 * @param self::STATUS_* $status

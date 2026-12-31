@@ -308,7 +308,7 @@ class BoardImporter implements IBoardImporter {
 				$stack->setOrder($wanted->order);
 				$stack->setLastModified($this->timeFactory->getTime());
 				$stack = $this->stackMapper->insert($stack);
-				$this->insertRef($app, ImportRef::KIND_STACK, $boardId, $wanted->ref, $stack->getId(), self::valuesHash($wanted->title, $wanted->order));
+				$this->insertRef($app, ImportRef::KIND_STACK, $boardId, $wanted->ref, $stack->getId(), self::valuesHash($wanted->title), self::valuesHash($wanted->title, $wanted->order));
 				$ids[$wanted->ref] = $stack->getId();
 				$wrote = true;
 				continue;
@@ -320,16 +320,15 @@ class BoardImporter implements IBoardImporter {
 				continue;
 			}
 			$ids[$wanted->ref] = $stack->getId();
-			$current = self::valuesHash($stack->getTitle(), $stack->getOrder());
-			$next = self::valuesHash($wanted->title, $wanted->order);
-			if ($current !== $stackRef->getStoredHash()) {
+			$source = self::valuesHash($wanted->title, $wanted->order);
+			if (self::valuesHash($stack->getTitle()) !== $stackRef->getStoredHash()) {
 				$changed[] = $wanted->ref;
-			} elseif ($current !== $next) {
+			} elseif ($stackRef->getSourceHash() !== $source) {
 				$stack->setTitle($wanted->title);
 				$stack->setOrder($wanted->order);
 				$stack->setLastModified($this->timeFactory->getTime());
 				$this->stackMapper->update($stack);
-				$this->updateRef($stackRef, $next);
+				$this->updateRef($stackRef, self::valuesHash($wanted->title), $source);
 				$wrote = true;
 			}
 		}
@@ -339,20 +338,60 @@ class BoardImporter implements IBoardImporter {
 	#[\Override]
 	public function importCards(string $app, int $boardId, array $cards): array {
 		$context = $this->context($app, $boardId);
+		$refs = array_map(fn (ImportCard $card) => $card->ref, array_filter($cards, fn ($card) => $card instanceof ImportCard));
+		$stored = $this->storedCards($app, $context, array_values($refs));
 		$seen = [];
+		$stackIds = [];
 		$results = [];
 		foreach ($cards as $card) {
-			try {
+			$results[] = $this->answer(function () use ($app, $context, $card, $stored, &$seen, &$stackIds): ImportResult {
 				if (!$card instanceof ImportCard) {
 					throw EntryException::error(ImportResult::ERROR_INVALID, 'Not a card');
 				}
 				$this->checkCard($card, $context, $seen);
-				$results[] = $this->importCard($app, $context, $card);
-			} catch (EntryException $e) {
-				$results[] = $e->result;
+				$held = $stored[$card->ref] ?? null;
+				return $this->unchangedCard($context, $card, $held) ?? $this->importCard($app, $context, $card, $held, $stackIds);
+			});
+		}
+		if ($stackIds !== []) {
+			$this->changeHelper->boardChanged($boardId);
+			foreach (array_keys($stackIds) as $stackId) {
+				$this->changeHelper->stackChanged($stackId);
 			}
 		}
 		return $results;
+	}
+
+	/**
+	 * Answers one entry of a call, so that its failure doesn't keep the
+	 * other entries from being written
+	 *
+	 * @param callable(): ImportResult $write
+	 */
+	private function answer(callable $write): ImportResult {
+		try {
+			return $write();
+		} catch (EntryException $e) {
+			return $e->result;
+		} catch (\Throwable $e) {
+			$this->logger->error('An entry of a board import failed', ['exception' => $e]);
+			return ImportResult::error(ImportResult::ERROR_INTERNAL, 'The entry failed, the server log has the details');
+		}
+	}
+
+	/**
+	 * The answer for a card that Deck already holds in the given version
+	 *
+	 * @param ?array{ref: ImportRef, card: ?Card, relations: array{labels: list<string>, assignees: list<string>, files: array<int, int>}} $held
+	 */
+	private function unchangedCard(BoardContext $context, ImportCard $card, ?array $held): ?ImportResult {
+		if ($held === null || $held['card'] === null
+			|| $held['ref']->getState() !== ImportRef::STATE_ACTIVE
+			|| $held['ref']->getSourceHash() !== $card->sha256
+			|| $this->changedInDeck($context, $held['card'], $held['relations'], $held['ref'])) {
+			return null;
+		}
+		return ImportResult::ok($held['card']->getId(), $this->canonicalHash($context, $card->ref, $held['card'], $held['relations']));
 	}
 
 	/**
@@ -363,11 +402,12 @@ class BoardImporter implements IBoardImporter {
 	 * attachments are written the reference has no source hash, so a
 	 * repeat completes the card.
 	 *
+	 * @param ?array{ref: ImportRef, card: ?Card, relations: array{labels: list<string>, assignees: list<string>, files: array<int, int>}} $held
+	 * @param array<int, true> $stackIds the stacks the call wrote to
 	 * @throws EntryException
 	 */
-	private function importCard(string $app, BoardContext $context, ImportCard $card): ImportResult {
-		$cardRef = $this->refMapper->findByRef($app, ImportRef::KIND_CARD, $context->board->getId(), $card->ref);
-		$attached = $cardRef === null ? [] : $this->cardFiles($cardRef->getObjectId());
+	private function importCard(string $app, BoardContext $context, ImportCard $card, ?array $held, array &$stackIds): ImportResult {
+		$attached = $held === null ? [] : $held['relations']['files'];
 		$files = $this->resolveFiles($context->board, array_values(array_diff($card->files, array_keys($attached))));
 
 		$write = $this->retryOnUniqueViolation(fn () => $this->atomic(
@@ -379,20 +419,25 @@ class BoardImporter implements IBoardImporter {
 		}
 		[$entity, $cardRef, $created] = $write;
 		$cardId = $entity->getId();
+		$stackIds[$entity->getStackId()] = true;
+		$this->fullTextSearch->handle($created ? new CardCreatedEvent($entity) : new CardUpdatedEvent($entity));
 
+		$failure = null;
 		try {
 			$this->writeFiles($context->board, $cardId, $card->files, $files);
 		} catch (EntryException $e) {
-			$stored = $this->storedHash($context, $card->ref, $this->cardMapper->find($cardId, false));
-			$this->updateRef($cardRef, $stored);
-			throw new EntryException(new ImportResult(ImportResult::STATUS_ERROR, $cardId, $stored, $e->result->errorCode, $e->result->errorMessage));
+			$failure = $e->result;
 		}
 
-		$stored = $this->storedHash($context, $card->ref, $this->cardMapper->find($cardId, false));
-		$this->updateRef($cardRef, $stored, $card->sha256);
-		$this->changeHelper->cardChanged($cardId, false);
-		$this->fullTextSearch->handle($created ? new CardCreatedEvent($entity) : new CardUpdatedEvent($entity));
-		return ImportResult::ok($cardId, $stored);
+		$stored = $this->cardMapper->find($cardId, false);
+		$relations = $this->relations($context, [$cardId])[$cardId];
+		$hash = $this->canonicalHash($context, $card->ref, $stored, $relations);
+		if ($failure !== null) {
+			return new ImportResult(ImportResult::STATUS_ERROR, $cardId, $hash, $failure->errorCode, $failure->errorMessage);
+		}
+		$written = ['labels' => $card->labels, 'assignees' => $card->assignees, 'files' => array_fill_keys($card->files, 0)];
+		$this->updateRef($cardRef, $this->fingerprint($context, $card->ref, $entity, $written, true), $card->sha256);
+		return ImportResult::ok($cardId, $hash);
 	}
 
 	/**
@@ -415,7 +460,7 @@ class BoardImporter implements IBoardImporter {
 		if ($card->mode !== ImportCard::MODE_CREATE && $card->mode !== ImportCard::MODE_NEW_VERSION) {
 			throw EntryException::error(ImportResult::ERROR_INVALID, 'The mode is invalid');
 		}
-		if (preg_match('/^[0-9a-f]{64}$/', $card->sha256) !== 1) {
+		if (preg_match('/^[0-9a-f]{64}$/D', $card->sha256) !== 1) {
 			throw EntryException::error(ImportResult::ERROR_INVALID, 'The sha256 is not a lowercase hex SHA-256');
 		}
 		if ($card->createdBy !== '' && !$this->isUser($card->createdBy)) {
@@ -445,13 +490,14 @@ class BoardImporter implements IBoardImporter {
 	private function writeCard(string $app, BoardContext $context, ImportCard $card): ImportResult|array {
 		$boardId = $context->board->getId();
 		$cardRef = $this->refMapper->findByRef($app, ImportRef::KIND_CARD, $boardId, $card->ref);
+		$written = ['labels' => $card->labels, 'assignees' => $card->assignees, 'files' => []];
 		if ($cardRef === null) {
 			if ($card->mode === ImportCard::MODE_NEW_VERSION) {
 				throw EntryException::error(ImportResult::ERROR_NOT_FOUND, 'The card was not imported');
 			}
 			$entity = $this->insertCard($context, $card);
-			$cardRef = $this->insertRef($app, ImportRef::KIND_CARD, $boardId, $card->ref, $entity->getId(), null);
 			$this->writeLabelsAndAssignees($context, $entity->getId(), $card);
+			$cardRef = $this->insertRef($app, ImportRef::KIND_CARD, $boardId, $card->ref, $entity->getId(), $this->fingerprint($context, $card->ref, $entity, $written, false));
 			return [$entity, $cardRef, true];
 		}
 
@@ -459,30 +505,24 @@ class BoardImporter implements IBoardImporter {
 		if ($entity === null) {
 			throw EntryException::conflict(ImportResult::ERROR_CHANGED, 'The card was deleted in Deck', $cardRef->getObjectId());
 		}
-		$current = $this->storedHash($context, $card->ref, $entity);
+		$relations = $this->relations($context, [$entity->getId()])[$entity->getId()];
+		$current = $this->canonicalHash($context, $card->ref, $entity, $relations);
+		if ($this->changedInDeck($context, $entity, $relations, $cardRef)) {
+			throw EntryException::conflict(ImportResult::ERROR_CHANGED, 'The card was changed in Deck', $entity->getId(), $current);
+		}
 		if ($cardRef->getState() === ImportRef::STATE_REMOVED) {
-			if ($entity->getDeletedAt() === 0 || $current !== $cardRef->getStoredHash()) {
-				throw EntryException::conflict(ImportResult::ERROR_CHANGED, 'The card was restored or changed in Deck', $entity->getId(), $current);
-			}
 			$entity->setDeletedAt(0);
-		} else {
-			if ($this->changedInDeck($entity, $current, $cardRef)) {
-				throw EntryException::conflict(ImportResult::ERROR_CHANGED, 'The card was changed in Deck', $entity->getId(), $current);
-			}
-			if ($card->sha256 === $cardRef->getSourceHash()) {
-				return ImportResult::ok($entity->getId(), $current);
-			}
-			if ($card->mode === ImportCard::MODE_CREATE && $cardRef->getSourceHash() !== null) {
-				throw EntryException::conflict(ImportResult::ERROR_EXISTS, 'The card exists with other content', $entity->getId(), $current);
-			}
+		} elseif ($card->sha256 === $cardRef->getSourceHash()) {
+			return ImportResult::ok($entity->getId(), $current);
+		} elseif ($card->mode === ImportCard::MODE_CREATE && $cardRef->getSourceHash() !== null) {
+			throw EntryException::conflict(ImportResult::ERROR_EXISTS, 'The card exists with other content', $entity->getId(), $current);
 		}
 
 		$this->updateCard($context, $entity, $card);
 		$this->writeLabelsAndAssignees($context, $entity->getId(), $card);
 		$cardRef->setState(ImportRef::STATE_ACTIVE);
 		$cardRef->setSourceHash(null);
-		$cardRef->setUpdatedAt($this->timeFactory->getTime());
-		$this->refMapper->update($cardRef);
+		$this->updateRef($cardRef, $this->fingerprint($context, $card->ref, $entity, $written, false));
 		return [$entity, $cardRef, false];
 	}
 
@@ -604,7 +644,7 @@ class BoardImporter implements IBoardImporter {
 	 * @throws EntryException
 	 */
 	private function writeFiles(Board $board, int $cardId, array $fileIds, array $resolved): void {
-		$attached = $this->cardFiles($cardId);
+		$attached = $this->cardFiles([$cardId])[$cardId] ?? [];
 		foreach ($fileIds as $fileId) {
 			if (!isset($attached[$fileId])) {
 				[$node, $sharer] = $resolved[$fileId] ?? $this->resolveFiles($board, [$fileId])[$fileId];
@@ -650,86 +690,157 @@ class BoardImporter implements IBoardImporter {
 	}
 
 	/**
-	 * The files attached to a card as Deck shares
+	 * The files attached to cards as Deck shares
 	 *
-	 * @return array<int, int> share IDs by file ID
+	 * @param list<int> $cardIds
+	 * @return array<int, array<int, int>> share IDs by file ID by card ID
 	 */
-	private function cardFiles(int $cardId): array {
-		$qb = $this->db->getQueryBuilder();
-		$qb->select('s.id', 's.file_source', 'f.fileid', 'f.path')
-			->selectAlias('st.id', 'storage_string_id')
-			->from('share', 's')
-			->leftJoin('s', 'filecache', 'f', $qb->expr()->eq('s.file_source', 'f.fileid'))
-			->leftJoin('f', 'storages', 'st', $qb->expr()->eq('f.storage', 'st.numeric_id'))
-			->where($qb->expr()->eq('s.share_type', $qb->createNamedParameter(IShare::TYPE_DECK, IQueryBuilder::PARAM_INT)))
-			->andWhere($qb->expr()->eq('s.share_with', $qb->createNamedParameter((string)$cardId)))
-			->andWhere($qb->expr()->isNull('s.parent'))
-			->andWhere($qb->expr()->in('s.item_type', $qb->createNamedParameter(['file', 'folder'], IQueryBuilder::PARAM_STR_ARRAY)));
+	private function cardFiles(array $cardIds): array {
 		$files = [];
-		$result = $qb->executeQuery();
-		while ($row = $result->fetch()) {
-			if ($this->shareProvider->isAccessibleResult($row)) {
-				$files[(int)$row['file_source']] = (int)$row['id'];
+		foreach (array_chunk($cardIds, 1000) as $chunk) {
+			$qb = $this->db->getQueryBuilder();
+			$qb->select('s.id', 's.share_with', 's.file_source', 'f.fileid', 'f.path')
+				->selectAlias('st.id', 'storage_string_id')
+				->from('share', 's')
+				->leftJoin('s', 'filecache', 'f', $qb->expr()->eq('s.file_source', 'f.fileid'))
+				->leftJoin('f', 'storages', 'st', $qb->expr()->eq('f.storage', 'st.numeric_id'))
+				->where($qb->expr()->eq('s.share_type', $qb->createNamedParameter(IShare::TYPE_DECK, IQueryBuilder::PARAM_INT)))
+				->andWhere($qb->expr()->in('s.share_with', $qb->createNamedParameter(array_map(strval(...), $chunk), IQueryBuilder::PARAM_STR_ARRAY)))
+				->andWhere($qb->expr()->isNull('s.parent'))
+				->andWhere($qb->expr()->in('s.item_type', $qb->createNamedParameter(['file', 'folder'], IQueryBuilder::PARAM_STR_ARRAY)));
+			$result = $qb->executeQuery();
+			while ($row = $result->fetch()) {
+				if ($this->shareProvider->isAccessibleResult($row)) {
+					$files[(int)$row['share_with']][(int)$row['file_source']] = (int)$row['id'];
+				}
 			}
+			$result->closeCursor();
 		}
-		$result->closeCursor();
 		return $files;
 	}
 
 	/**
-	 * The SHA-256 of the card's canonical form as Deck holds it
+	 * What Deck holds for references of a board, without those that were never imported
+	 *
+	 * @param list<string> $refs
+	 * @return array<string, array{ref: ImportRef, card: ?Card, relations: array{labels: list<string>, assignees: list<string>, files: array<int, int>}}> by ref
 	 */
-	private function storedHash(BoardContext $context, string $ref, Card $card): string {
-		$labelRefs = array_map(fn (Label $label) => $context->labelRef($label->getId()), $this->labelMapper->findAssignedLabelsForCard($card->getId()));
-		$assignees = array_map(self::assigneeKey(...), $this->assignmentMapper->findAll($card->getId()));
+	private function storedCards(string $app, BoardContext $context, array $refs): array {
+		$cardRefs = $this->refMapper->findByRefs($app, ImportRef::KIND_CARD, $context->board->getId(), $refs);
+		$cardIds = array_values(array_map(fn (ImportRef $cardRef) => $cardRef->getObjectId(), $cardRefs));
+		$cards = $this->cardMapper->findByIds($cardIds);
+		$relations = $this->relations($context, $cardIds);
+		return array_map(fn (ImportRef $cardRef) => [
+			'ref' => $cardRef,
+			'card' => $cards[$cardRef->getObjectId()] ?? null,
+			'relations' => $relations[$cardRef->getObjectId()],
+		], $cardRefs);
+	}
+
+	/**
+	 * The label refs, assignees and attached files of cards
+	 *
+	 * @param list<int> $cardIds
+	 * @return array<int, array{labels: list<string>, assignees: list<string>, files: array<int, int>}> by card ID, the files as share IDs by file ID
+	 */
+	private function relations(BoardContext $context, array $cardIds): array {
+		$labels = [];
+		foreach (array_chunk($cardIds, 1000) as $chunk) {
+			foreach ($this->labelMapper->findAssignedLabelsForCards($chunk) as $label) {
+				$labels[$label->getCardId()][] = $context->labelRef($label->getId());
+			}
+		}
+		$assignees = [];
+		foreach ($this->assignmentMapper->findIn($cardIds) as $assignment) {
+			$assignees[$assignment->getCardId()][] = self::assigneeKey($assignment);
+		}
+		$files = $this->cardFiles($cardIds);
+		$relations = [];
+		foreach ($cardIds as $cardId) {
+			$relations[$cardId] = [
+				'labels' => $labels[$cardId] ?? [],
+				'assignees' => $assignees[$cardId] ?? [],
+				'files' => $files[$cardId] ?? [],
+			];
+		}
+		return $relations;
+	}
+
+	/**
+	 * The SHA-256 of the card's canonical form as Deck holds it
+	 *
+	 * @param array{labels: list<string>, assignees: list<string>, files: array<int, int>} $relations
+	 */
+	private function canonicalHash(BoardContext $context, string $ref, Card $card, array $relations): string {
+		return $this->hashCard($context, $ref, $card, $relations, (int)$card->getOrder(), array_keys($relations['files']));
+	}
+
+	/**
+	 * Fingerprint of a card, to tell whether somebody changed it in Deck:
+	 * the canonical form without the order, which Deck renumbers for the
+	 * whole stack when one card moves, and without the files as long as
+	 * they are not all attached
+	 *
+	 * @param array{labels: list<string>, assignees: list<string>, files: array<int, int>} $relations
+	 */
+	private function fingerprint(BoardContext $context, string $ref, Card $card, array $relations, bool $finished): string {
+		return $this->hashCard($context, $ref, $card, $relations, 0, $finished ? array_keys($relations['files']) : []);
+	}
+
+	/**
+	 * @param array{labels: list<string>, assignees: list<string>, files: array<int, int>} $relations
+	 * @param list<int> $fileIds
+	 */
+	private function hashCard(BoardContext $context, string $ref, Card $card, array $relations, int $order, array $fileIds): string {
 		return CardCanonicalForm::hash(
 			$ref,
 			$context->stackRef($card->getStackId()),
 			$card->getTitle(),
 			(string)$card->getDescription(),
-			(int)$card->getOrder(),
+			$order,
 			$card->getStartdate(),
 			$card->getDuedate(),
 			$card->getDone(),
-			array_values($assignees),
-			array_values($labelRefs),
-			array_keys($this->cardFiles($card->getId())),
+			$relations['assignees'],
+			$relations['labels'],
+			$fileIds,
 		);
 	}
 
 	/**
-	 * Whether somebody changed, archived or deleted a card since the importer wrote it
+	 * Whether somebody changed, archived, deleted or restored a card since
+	 * the importer wrote or removed it
+	 *
+	 * @param array{labels: list<string>, assignees: list<string>, files: array<int, int>} $relations
 	 */
-	private function changedInDeck(Card $card, string $currentHash, ImportRef $cardRef): bool {
-		if ($card->getArchived() || $card->getDeletedAt() > 0) {
+	private function changedInDeck(BoardContext $context, Card $card, array $relations, ImportRef $cardRef): bool {
+		$removed = $cardRef->getState() === ImportRef::STATE_REMOVED;
+		if ($card->getArchived() || ($card->getDeletedAt() > 0) !== $removed) {
 			return true;
 		}
-		// A write the importer didn't finish differs from its last hash by design
-		return $cardRef->getSourceHash() !== null && $currentHash !== $cardRef->getStoredHash();
+		return $this->fingerprint($context, $cardRef->getRef(), $card, $relations, $cardRef->getSourceHash() !== null) !== $cardRef->getStoredHash();
 	}
 
 	#[\Override]
 	public function statCards(string $app, int $boardId, array $refs, bool $hash): array {
 		$context = $this->context($app, $boardId);
-		$found = $this->refMapper->findByRefs($app, ImportRef::KIND_CARD, $boardId, $refs);
+		$stored = $this->storedCards($app, $context, $refs);
 		$stats = [];
 		foreach ($refs as $ref) {
-			$cardRef = $found[$ref] ?? null;
-			if ($cardRef === null) {
+			$held = $stored[$ref] ?? null;
+			if ($held === null) {
 				$stats[] = new ImportCardStat($ref, false);
 				continue;
 			}
-			$card = $this->findCard($cardRef->getObjectId());
-			$removed = $cardRef->getState() === ImportRef::STATE_REMOVED;
+			$card = $held['card'];
+			$removed = $held['ref']->getState() === ImportRef::STATE_REMOVED;
 			if ($card === null) {
 				$stats[] = new ImportCardStat($ref, false, null, null, !$removed);
 				continue;
 			}
-			$current = $this->storedHash($context, $ref, $card);
-			$changed = $removed
-				? $card->getDeletedAt() === 0 || $current !== $cardRef->getStoredHash()
-				: $this->changedInDeck($card, $current, $cardRef);
-			$stats[] = new ImportCardStat($ref, !$removed, $card->getId(), $hash ? $current : null, $changed);
+			$stats[] = new ImportCardStat($ref, !$removed, $card->getId(),
+				$hash ? $this->canonicalHash($context, $ref, $card, $held['relations']) : null,
+				$this->changedInDeck($context, $card, $held['relations'], $held['ref']));
 		}
 		return $stats;
 	}
@@ -737,7 +848,7 @@ class BoardImporter implements IBoardImporter {
 	#[\Override]
 	public function listCards(string $app, int $boardId, string $cursor, int $limit): array {
 		$this->context($app, $boardId);
-		if ($cursor !== '' && preg_match('/^[1-9][0-9]{0,18}$/', $cursor) !== 1) {
+		if ($cursor !== '' && preg_match('/^[1-9][0-9]{0,18}$/D', $cursor) !== 1) {
 			throw new ImportException(ImportException::INVALID, 'The cursor is invalid');
 		}
 		if ($limit < 1 || $limit > self::MAX_LIST_LIMIT) {
@@ -760,15 +871,13 @@ class BoardImporter implements IBoardImporter {
 		$context = $this->context($app, $boardId);
 		$results = [];
 		foreach ($refs as $ref) {
-			try {
+			$results[] = $this->answer(function () use ($app, $context, $ref): ImportResult {
 				[$result, $removed] = $this->atomic(fn () => $this->removeCard($app, $context, $ref), $this->db);
 				if ($removed !== null) {
 					$this->fullTextSearch->handle(new CardDeletedEvent($removed));
 				}
-				$results[] = $result;
-			} catch (EntryException $e) {
-				$results[] = $e->result;
-			}
+				return $result;
+			});
 		}
 		return $results;
 	}
@@ -789,15 +898,16 @@ class BoardImporter implements IBoardImporter {
 		if ($card === null) {
 			throw EntryException::conflict(ImportResult::ERROR_CHANGED, 'The card was deleted in Deck', $cardRef->getObjectId());
 		}
-		$current = $this->storedHash($context, $ref, $card);
-		if ($this->changedInDeck($card, $current, $cardRef)) {
-			throw EntryException::conflict(ImportResult::ERROR_CHANGED, 'The card was changed in Deck', $card->getId(), $current);
+		$relations = $this->relations($context, [$card->getId()])[$card->getId()];
+		if ($this->changedInDeck($context, $card, $relations, $cardRef)) {
+			throw EntryException::conflict(ImportResult::ERROR_CHANGED, 'The card was changed in Deck', $card->getId(), $this->canonicalHash($context, $ref, $card, $relations));
 		}
 
 		$card->setDeletedAt($this->timeFactory->getTime());
 		$this->cardMapper->update($card);
 		$cardRef->setState(ImportRef::STATE_REMOVED);
-		$this->updateRef($cardRef, $current);
+		$cardRef->setUpdatedAt($this->timeFactory->getTime());
+		$this->refMapper->update($cardRef);
 		$this->changeHelper->cardChanged($card->getId(), false);
 		return [ImportResult::ok($card->getId()), $card];
 	}
@@ -806,7 +916,6 @@ class BoardImporter implements IBoardImporter {
 	public function setAccess(string $app, int $boardId, array $acl): array {
 		$context = $this->context($app, $boardId);
 		$board = $context->board;
-		$this->markPastDueNotified($app, $boardId);
 		$managed = [];
 		foreach ($this->refMapper->findAllOfKind($app, ImportRef::KIND_ACL, $boardId) as $aclRef) {
 			$managed[$aclRef->getRef()] = $aclRef;
@@ -816,7 +925,7 @@ class BoardImporter implements IBoardImporter {
 		$wanted = [];
 		$changed = false;
 		foreach ($acl as $access) {
-			try {
+			$results[] = $this->answer(function () use ($app, $board, $access, $managed, &$wanted, &$changed): ImportResult {
 				if (!$access instanceof ImportAccess) {
 					throw EntryException::error(ImportResult::ERROR_INVALID, 'Not a share');
 				}
@@ -826,13 +935,11 @@ class BoardImporter implements IBoardImporter {
 				$wanted[$access->ref()] = true;
 				[$result, $change] = $this->atomic(fn () => $this->writeAccess($app, $board, $access, $managed[$access->ref()] ?? null), $this->db);
 				if ($change !== null) {
-					$this->accessChanged($change[0], $change[1]);
 					$changed = true;
+					$this->accessChanged($change[0], $change[1]);
 				}
-				$results[] = $result;
-			} catch (EntryException $e) {
-				$results[] = $e->result;
-			}
+				return $result;
+			});
 		}
 
 		foreach ($managed as $ref => $aclRef) {
@@ -885,6 +992,7 @@ class BoardImporter implements IBoardImporter {
 			throw EntryException::conflict(ImportResult::ERROR_CHANGED, 'The share was removed in Deck');
 		}
 		if ($existing === null) {
+			$this->markPastDueNotified($app, $board->getId());
 			$entity = new Acl();
 			$entity->setBoardId($board->getId());
 			$entity->setType($type);
@@ -973,20 +1081,23 @@ class BoardImporter implements IBoardImporter {
 	}
 
 	/**
-	 * Imported cards that were already due when they were shared don't
-	 * announce themselves as overdue to the people who get the board
+	 * Imported cards that are already due when the board is shared don't
+	 * announce themselves as overdue to the people who get it
 	 */
 	private function markPastDueNotified(string $app, int $boardId): void {
-		$cardIds = array_map(fn (ImportRef $ref) => $ref->getObjectId(), $this->refMapper->findAllOfKind($app, ImportRef::KIND_CARD, $boardId));
-		foreach (array_chunk($cardIds, 1000) as $chunk) {
-			$qb = $this->db->getQueryBuilder();
-			$qb->update('deck_cards')
-				->set('notified', $qb->createNamedParameter(true, IQueryBuilder::PARAM_BOOL))
-				->where($qb->expr()->in('id', $qb->createNamedParameter($chunk, IQueryBuilder::PARAM_INT_ARRAY)))
-				->andWhere($qb->expr()->lte('duedate', $qb->createNamedParameter($this->timeFactory->now(), IQueryBuilder::PARAM_DATETIME_IMMUTABLE)))
-				->andWhere($qb->expr()->eq('notified', $qb->createNamedParameter(false, IQueryBuilder::PARAM_BOOL)));
-			$qb->executeStatement();
-		}
+		$qb = $this->db->getQueryBuilder();
+		$imported = $this->db->getQueryBuilder();
+		$imported->select('object_id')
+			->from('deck_import_refs')
+			->where($imported->expr()->eq('app', $qb->createNamedParameter($app)))
+			->andWhere($imported->expr()->eq('kind', $qb->createNamedParameter(ImportRef::KIND_CARD)))
+			->andWhere($imported->expr()->eq('board_id', $qb->createNamedParameter($boardId, IQueryBuilder::PARAM_INT)));
+		$qb->update('deck_cards')
+			->set('notified', $qb->createNamedParameter(true, IQueryBuilder::PARAM_BOOL))
+			->where($qb->expr()->in('id', $qb->createFunction($imported->getSQL())))
+			->andWhere($qb->expr()->lte('duedate', $qb->createNamedParameter($this->timeFactory->now(), IQueryBuilder::PARAM_DATETIME_IMMUTABLE)))
+			->andWhere($qb->expr()->eq('notified', $qb->createNamedParameter(false, IQueryBuilder::PARAM_BOOL)));
+		$qb->executeStatement();
 	}
 
 	/**
@@ -1008,6 +1119,9 @@ class BoardImporter implements IBoardImporter {
 			$board = $this->boardMapper->find($boardId);
 		} catch (DoesNotExistException) {
 			throw new ImportException(ImportException::NOT_FOUND, 'The board does not exist');
+		}
+		if ($board->getDeletedAt() > 0) {
+			throw new ImportException(ImportException::NOT_FOUND, 'The board was deleted in Deck');
 		}
 		if ($boardRef === null || $boardRef->getApp() !== $app) {
 			throw new ImportException(ImportException::NOT_IMPORTER, 'The board was not imported by ' . $app);
@@ -1044,7 +1158,7 @@ class BoardImporter implements IBoardImporter {
 		}
 	}
 
-	private function insertRef(string $app, string $kind, int $boardId, string $ref, int $objectId, ?string $storedHash): ImportRef {
+	private function insertRef(string $app, string $kind, int $boardId, string $ref, int $objectId, string $storedHash, ?string $sourceHash = null): ImportRef {
 		$now = $this->timeFactory->getTime();
 		$importRef = new ImportRef();
 		$importRef->setApp($app);
@@ -1054,6 +1168,7 @@ class BoardImporter implements IBoardImporter {
 		$importRef->setRefHash(ImportRef::hashRef($ref));
 		$importRef->setObjectId($objectId);
 		$importRef->setStoredHash($storedHash);
+		$importRef->setSourceHash($sourceHash);
 		$importRef->setState(ImportRef::STATE_ACTIVE);
 		$importRef->setCreatedAt($now);
 		$importRef->setUpdatedAt($now);
@@ -1092,7 +1207,7 @@ class BoardImporter implements IBoardImporter {
 	 * @throws EntryException
 	 */
 	private function checkApp(string $app): void {
-		if (preg_match('/^[a-z0-9_]{1,32}$/', $app) !== 1) {
+		if (preg_match('/^[a-z0-9_]{1,32}$/D', $app) !== 1) {
 			throw EntryException::error(ImportResult::ERROR_INVALID, 'The app must match [a-z0-9_]{1,32}');
 		}
 	}
@@ -1120,7 +1235,7 @@ class BoardImporter implements IBoardImporter {
 	 * @throws EntryException
 	 */
 	private function checkColor(string $field, string $color): void {
-		if (preg_match('/^[0-9a-fA-F]{6}$/', $color) !== 1) {
+		if (preg_match('/^[0-9a-fA-F]{6}$/D', $color) !== 1) {
 			throw EntryException::error(ImportResult::ERROR_INVALID, 'The ' . $field . ' must be rrggbb');
 		}
 	}
