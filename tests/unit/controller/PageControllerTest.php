@@ -32,6 +32,8 @@ use OCA\Deck\Service\ConfigService;
 use OCA\Deck\Service\ExternalBoardService;
 use OCA\Deck\Service\PermissionService;
 use OCP\AppFramework\Services\IInitialState;
+use OCP\Collaboration\Reference\RenderReferenceEvent;
+use OCP\EventDispatcher\Event;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\IConfig;
 use OCP\IRequest;
@@ -101,5 +103,17 @@ class PageControllerTest extends TestCase {
 
 		$response = $this->controller->index();
 		$this->assertEquals('main', $response->getTemplateName());
+	}
+
+	public function testIndexLoadsLinkPreviews(): void {
+		$events = [];
+		$this->eventDispatcher->method('dispatchTyped')
+			->willReturnCallback(function (Event $event) use (&$events): void {
+				$events[] = $event::class;
+			});
+
+		$this->controller->index();
+
+		$this->assertContains(RenderReferenceEvent::class, $events);
 	}
 }
