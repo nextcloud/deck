@@ -498,8 +498,8 @@ class BoardImporter implements IBoardImporter {
 			throw EntryException::error(ImportResult::ERROR_UNKNOWN_STACK, 'The stack is not on the board');
 		}
 		$this->checkTitle('title', $card->title, Card::TITLE_MAX_LENGTH);
-		if (!mb_check_encoding($card->description, 'UTF-8')) {
-			throw EntryException::error(ImportResult::ERROR_INVALID, 'The description must be UTF-8');
+		if (!self::isText($card->description)) {
+			throw EntryException::error(ImportResult::ERROR_INVALID, 'The description must be UTF-8 without NUL characters');
 		}
 		if ($card->mode !== ImportCard::MODE_CREATE && $card->mode !== ImportCard::MODE_NEW_VERSION) {
 			throw EntryException::error(ImportResult::ERROR_INVALID, 'The mode is invalid');
@@ -705,9 +705,10 @@ class BoardImporter implements IBoardImporter {
 		$attached = $this->cardFiles([$cardId])[$cardId] ?? [];
 		$added = array_diff($fileIds, array_keys($attached));
 		$dropped = array_diff_key($attached, array_flip($fileIds));
-		if ($added !== [] || $dropped !== []) {
-			$this->permissionService->findUsers($board->getId(), true);
+		if ($added === [] && $dropped === []) {
+			return;
 		}
+		$this->permissionService->findUsers($board->getId(), true);
 		$failure = null;
 		foreach ($added as $fileId) {
 			try {
@@ -725,6 +726,7 @@ class BoardImporter implements IBoardImporter {
 				$failure ??= EntryException::error(ImportResult::ERROR_FILE_UNAVAILABLE, 'File ' . $fileId . ' could not be detached');
 			}
 		}
+		$this->changeHelper->cardChanged($cardId);
 		if ($failure !== null) {
 			throw $failure;
 		}
@@ -970,10 +972,10 @@ class BoardImporter implements IBoardImporter {
 		if ($cardRef === null) {
 			throw EntryException::error(ImportResult::ERROR_NOT_FOUND, 'The card was not imported');
 		}
-		if ($cardRef->getState() === ImportRef::STATE_REMOVED) {
+		$card = $this->findCard($cardRef->getObjectId());
+		if ($cardRef->getState() === ImportRef::STATE_REMOVED && ($card === null || $card->getDeletedAt() > 0)) {
 			return [ImportResult::ok($cardRef->getObjectId()), null];
 		}
-		$card = $this->findCard($cardRef->getObjectId());
 		if ($card === null) {
 			throw EntryException::conflict(ImportResult::ERROR_CHANGED, 'The card was deleted in Deck', $cardRef->getObjectId());
 		}
@@ -1304,9 +1306,16 @@ class BoardImporter implements IBoardImporter {
 	 * @throws EntryException
 	 */
 	private function checkRef(string $field, string $ref): void {
-		if ($ref === '' || strlen($ref) > self::MAX_REF_BYTES || !mb_check_encoding($ref, 'UTF-8')) {
-			throw EntryException::error(ImportResult::ERROR_INVALID, 'The ' . $field . ' must have 1 to ' . self::MAX_REF_BYTES . ' bytes of UTF-8');
+		if ($ref === '' || strlen($ref) > self::MAX_REF_BYTES || !self::isText($ref)) {
+			throw EntryException::error(ImportResult::ERROR_INVALID, 'The ' . $field . ' must have 1 to ' . self::MAX_REF_BYTES . ' bytes of UTF-8 without NUL characters');
 		}
+	}
+
+	/**
+	 * Whether every database stores $value as it is; PostgreSQL ends a text at a NUL character
+	 */
+	private static function isText(string $value): bool {
+		return mb_check_encoding($value, 'UTF-8') && !str_contains($value, "\0");
 	}
 
 	/**
@@ -1314,8 +1323,8 @@ class BoardImporter implements IBoardImporter {
 	 */
 	private function checkTitle(string $field, string $title, int $max): void {
 		$length = mb_strlen($title, 'UTF-8');
-		if ($length === 0 || $length > $max || !mb_check_encoding($title, 'UTF-8')) {
-			throw EntryException::error(ImportResult::ERROR_INVALID, 'The ' . $field . ' must have 1 to ' . $max . ' UTF-8 characters');
+		if ($length === 0 || $length > $max || !self::isText($title)) {
+			throw EntryException::error(ImportResult::ERROR_INVALID, 'The ' . $field . ' must have 1 to ' . $max . ' UTF-8 characters other than NUL');
 		}
 	}
 

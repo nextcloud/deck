@@ -519,6 +519,29 @@ class BoardImporterTest extends \Test\TestCase {
 		$this->assertSame([], $this->deckShares($card->cardId));
 	}
 
+	public function testAttachmentsMarkTheCardAsChanged(): void {
+		$board = $this->ensureBoard();
+		$lastModified = [];
+		$importWhileSyncing = function (string $eventClass, ImportCard $card) use ($board, &$lastModified): void {
+			$this->whileListening($eventClass, function () use ($board): void {
+				$qb = $this->db->getQueryBuilder();
+				$qb->update('deck_cards')
+					->set('last_modified', $qb->createNamedParameter(1000, IQueryBuilder::PARAM_INT))
+					->where($qb->expr()->in('stack_id', $qb->createNamedParameter(array_values($board['stacks']), IQueryBuilder::PARAM_INT_ARRAY)))
+					->executeStatement();
+			}, function () use ($board, $card, &$lastModified): void {
+				[$result] = $this->importer->importCards(self::APP, $board['board_id'], [$card]);
+				$lastModified[] = $this->cardMapper->find($result->cardId, false)->getLastModified();
+			});
+		};
+
+		$importWhileSyncing(ShareCreatedEvent::class, $this->card('task-1', ['files' => [$this->fileId]]));
+		$importWhileSyncing(ShareDeletedEvent::class, $this->card('task-1', ['mode' => ImportCard::MODE_NEW_VERSION]));
+
+		$this->assertGreaterThan(1000, $lastModified[0], 'after a file was attached');
+		$this->assertGreaterThan(1000, $lastModified[1], 'after a file was detached');
+	}
+
 	public function testAnAttachmentReachesTheCurrentMembersOfTheBoard(): void {
 		$board = $this->ensureBoard();
 		$recipients = [];
@@ -663,6 +686,21 @@ class BoardImporterTest extends \Test\TestCase {
 		$this->assertSame(0, $this->cardMapper->find($first->cardId, false)->getDeletedAt());
 	}
 
+	public function testRemovedCardThatWasRestoredInDeckIsReported(): void {
+		$board = $this->ensureBoard();
+		[$card] = $this->importer->importCards(self::APP, $board['board_id'], [$this->card('task-1')]);
+		$this->importer->removeCards(self::APP, $board['board_id'], ['task-1']);
+		$restored = $this->cardMapper->find($card->cardId, false);
+		$restored->setDeletedAt(0);
+		$this->cardMapper->update($restored);
+
+		[$result] = $this->importer->removeCards(self::APP, $board['board_id'], ['task-1']);
+
+		$this->assertSame(ImportResult::STATUS_CONFLICT, $result->status);
+		$this->assertSame(ImportResult::ERROR_CHANGED, $result->errorCode);
+		$this->assertSame(0, $this->cardMapper->find($card->cardId, false)->getDeletedAt());
+	}
+
 	public function testRemovedAndRestoredCardsAreAudited(): void {
 		$board = $this->ensureBoard();
 		[$card] = $this->importer->importCards(self::APP, $board['board_id'], [$this->card('task-1')]);
@@ -749,6 +787,13 @@ class BoardImporterTest extends \Test\TestCase {
 		$this->assertSame([ImportResult::ERROR_INVALID, ImportResult::ERROR_INVALID, ImportResult::ERROR_INVALID, null],
 			array_map(fn (ImportResult $r) => $r->errorCode, $results));
 		$this->assertSame(['task-3'], $this->importer->listCards(self::APP, $board['board_id'], '', 10)['entries'], 'a refused card leaves nothing behind');
+
+		$results = $this->importer->importCards(self::APP, $board['board_id'], [
+			$this->card("task-\0"),
+			$this->card('task-4', ['title' => "Ship \0 it"]),
+			$this->card('task-5', ['description' => "Notes \0 end"]),
+		]);
+		$this->assertSame(array_fill(0, 3, ImportResult::ERROR_INVALID), array_map(fn (ImportResult $r) => $r->errorCode, $results));
 
 		$refused = $this->importer->ensureBoard(self::APP, $this->boardRef . '-other', self::OWNER, "Plan \xff", '0082c9',
 			new \DateTimeImmutable(), [], []);
