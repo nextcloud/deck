@@ -43,6 +43,9 @@ class AclCreatedRemovedListener implements IEventListener {
 		switch ($acl->getType()) {
 			case IShare::TYPE_GROUP:
 				$group = $this->groupManager->get($acl->getParticipant());
+				if ($group === null) {
+					break;
+				}
 				foreach ($group->getUsers() as $user) {
 					$this->eventDispatcher->dispatchTyped(new UserShareAccessUpdatedEvent($user));
 				}

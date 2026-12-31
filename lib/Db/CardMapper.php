@@ -134,6 +134,25 @@ class CardMapper extends QBMapper implements IPermissionMapper {
 	}
 
 	/**
+	 * @param list<int> $ids
+	 * @return array<int, Card> the cards that exist, by ID
+	 * @throws \OCP\DB\Exception
+	 */
+	public function findByIds(array $ids): array {
+		$cards = [];
+		foreach (array_chunk($ids, 1000) as $chunk) {
+			$qb = $this->db->getQueryBuilder();
+			$qb->select('*')
+				->from('deck_cards')
+				->where($qb->expr()->in('id', $qb->createNamedParameter($chunk, IQueryBuilder::PARAM_INT_ARRAY)));
+			foreach ($this->findEntities($qb) as $card) {
+				$cards[$card->getId()] = $card;
+			}
+		}
+		return $cards;
+	}
+
+	/**
 	 * @return Card[]
 	 * @throws \OCP\DB\Exception
 	 */
