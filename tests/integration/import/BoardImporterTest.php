@@ -697,6 +697,24 @@ class BoardImporterTest extends \Test\TestCase {
 		$this->assertFalse($this->cardMapper->find($card->cardId, false)->getNotified(), 'due after the board was shared');
 	}
 
+	public function testSetAccessRemovesTheShareOfAGroupThatIsGone(): void {
+		$board = $this->ensureBoard();
+		$groupBackend = new \Test\Util\Group\Dummy();
+		$groupBackend->createGroup('deck-import-gone');
+		$groupManager = Server::get(IGroupManager::class);
+		$groupManager->addBackend($groupBackend);
+		$this->importer->setAccess(self::APP, $board['board_id'], [
+			new ImportAccess(ImportAccess::TYPE_GROUP, 'deck-import-gone', true, false, false),
+			new ImportAccess(ImportAccess::TYPE_USER, self::ALICE, true, false, false),
+		]);
+		$groupBackend->deleteGroup('deck-import-gone');
+		$this->invokePrivate($groupManager, 'cachedGroups', [[]]);
+
+		$this->importer->setAccess(self::APP, $board['board_id'], []);
+
+		$this->assertSame([], Server::get(AclMapper::class)->findAll($board['board_id']));
+	}
+
 	public function testRepeatedSetAccessWritesNothing(): void {
 		$board = $this->ensureBoard();
 		$acl = [new ImportAccess(ImportAccess::TYPE_USER, self::CAROL, true, false, false)];
