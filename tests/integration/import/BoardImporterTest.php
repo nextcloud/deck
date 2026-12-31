@@ -41,13 +41,16 @@ use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Files\IRootFolder;
 use OCP\IDBConnection;
 use OCP\IGroupManager;
+use OCP\IUser;
 use OCP\IUserManager;
 use OCP\IUserSession;
+use OCP\Log\Audit\CriticalActionPerformedEvent;
 use OCP\Mail\IMailer;
 use OCP\Mail\IMessage;
 use OCP\Notification\IManager as INotificationManager;
 use OCP\Server;
 use OCP\Share\Events\BeforeShareCreatedEvent;
+use OCP\Share\Events\ShareCreatedEvent;
 use OCP\Share\IManager as IShareManager;
 use OCP\Share\IShare;
 
@@ -256,6 +259,18 @@ class BoardImporterTest extends \Test\TestCase {
 		$this->assertSame([$this->boardRef], $result['changed']);
 		Server::get(BoardMapper::class)->flushCache();
 		$this->assertSame('Renamed in Deck', Server::get(BoardMapper::class)->find($board['board_id'])->getTitle());
+	}
+
+	public function testEnsureBoardUpdatesABoardWhoseFirstOwnerIsGone(): void {
+		$board = $this->ensureBoard();
+
+		$again = $this->importer->ensureBoard(self::APP, $this->boardRef, 'deck-import-nobody', 'Next plan', '0082c9',
+			new \DateTimeImmutable('2025-10-01T10:00:00Z'), [], []);
+
+		$this->assertSame(ImportResult::STATUS_OK, $again['status']);
+		$this->assertSame($board['board_id'], $again['board_id']);
+		$stored = Server::get(BoardMapper::class)->find($board['board_id']);
+		$this->assertSame(['Next plan', self::OWNER], [$stored->getTitle(), $stored->getOwner()]);
 	}
 
 	public function testEnsureBoardRefusesInvalidInput(): void {
@@ -488,6 +503,21 @@ class BoardImporterTest extends \Test\TestCase {
 		$this->assertSame([$added], array_map(fn (array $share) => (int)$share['file_source'], $this->deckShares($result->cardId)));
 	}
 
+	public function testAnAttachmentReachesTheCurrentMembersOfTheBoard(): void {
+		$board = $this->ensureBoard();
+		$recipients = [];
+		$this->whileListening(ShareCreatedEvent::class, function (ShareCreatedEvent $event) use (&$recipients): void {
+			$users = Server::get(IShareManager::class)->getUsersForShare($event->getShare());
+			$recipients[] = array_map(fn (IUser $user) => $user->getUID(), iterator_to_array($users, false));
+		}, function () use ($board): void {
+			$this->importer->importCards(self::APP, $board['board_id'], [$this->card('task-1', ['files' => [$this->fileId]])]);
+			$this->importer->setAccess(self::APP, $board['board_id'], [new ImportAccess(ImportAccess::TYPE_USER, self::BOB, true, false, false)]);
+			$this->importer->importCards(self::APP, $board['board_id'], [$this->card('task-2', ['files' => [$this->fileId]])]);
+		});
+
+		$this->assertSame([[self::OWNER], [self::OWNER, self::BOB]], $recipients);
+	}
+
 	public function testRemovedCardIsImportedAgainAfterItWasPurged(): void {
 		$board = $this->ensureBoard();
 		[$first] = $this->importer->importCards(self::APP, $board['board_id'], [$this->card('task-1')]);
@@ -615,6 +645,23 @@ class BoardImporterTest extends \Test\TestCase {
 		$this->assertSame(ImportResult::STATUS_OK, $restored->status);
 		$this->assertSame($first->cardId, $restored->cardId);
 		$this->assertSame(0, $this->cardMapper->find($first->cardId, false)->getDeletedAt());
+	}
+
+	public function testRemovedAndRestoredCardsAreAudited(): void {
+		$board = $this->ensureBoard();
+		[$card] = $this->importer->importCards(self::APP, $board['board_id'], [$this->card('task-1')]);
+		$audited = [];
+		$this->whileListening(CriticalActionPerformedEvent::class, function (CriticalActionPerformedEvent $event) use (&$audited): void {
+			$audited[] = [$event->getOperation(), $event->getParameters()];
+		}, function () use ($board): void {
+			$this->importer->removeCards(self::APP, $board['board_id'], ['task-1']);
+			$this->importer->removeCards(self::APP, $board['board_id'], ['task-1']);
+			$this->importer->importCards(self::APP, $board['board_id'], [$this->card('task-1')]);
+			$this->importer->importCards(self::APP, $board['board_id'], [$this->card('task-1')]);
+		});
+
+		$parameters = ['cardId' => $card->cardId, 'stackId' => $board['stacks']['bucket-todo']];
+		$this->assertSame([['deck.card.deleted', $parameters], ['deck.card.restored', $parameters]], $audited);
 	}
 
 	public function testListCardsPages(): void {

@@ -112,9 +112,11 @@ class BoardImporter implements IBoardImporter {
 			$this->checkColor('color', $color);
 			$this->checkLabels($labels);
 			$this->checkStacks($stacks);
-			if (!$this->isUser($ownerUid)) {
-				throw EntryException::error(ImportResult::ERROR_UNKNOWN_USER, 'The owner is not a user');
-			}
+
+			$result = $this->retryOnUniqueViolation(fn () => $this->atomic(
+				fn () => $this->writeBoard($app, $ref, $ownerUid, $title, $color, $labels, $stacks),
+				$this->db,
+			));
 		} catch (EntryException $e) {
 			return [
 				'status' => ImportResult::STATUS_ERROR,
@@ -127,10 +129,6 @@ class BoardImporter implements IBoardImporter {
 			];
 		}
 
-		$result = $this->retryOnUniqueViolation(fn () => $this->atomic(
-			fn () => $this->writeBoard($app, $ref, $ownerUid, $title, $color, $labels, $stacks),
-			$this->db,
-		));
 		if ($result['created']) {
 			$this->eventDispatcher->dispatchTyped(new CriticalActionPerformedEvent(
 				'Board %s of "%s" was imported by %s',
@@ -150,6 +148,7 @@ class BoardImporter implements IBoardImporter {
 	 * @param list<ImportLabel> $labels
 	 * @param list<ImportStack> $stacks
 	 * @return array{status: string, board_id: int, created: bool, labels: array<string, int>, stacks: array<string, int>, changed: list<string>, error?: array{code: string, message: string}}
+	 * @throws EntryException when the owner of a new board is not a user
 	 */
 	private function writeBoard(string $app, string $ref, string $ownerUid, string $title, string $color, array $labels, array $stacks): array {
 		$now = $this->timeFactory->getTime();
@@ -158,6 +157,9 @@ class BoardImporter implements IBoardImporter {
 		$wrote = false;
 		$boardRef = $this->refMapper->findByRef($app, ImportRef::KIND_BOARD, 0, $ref);
 		if ($boardRef === null) {
+			if (!$this->isUser($ownerUid)) {
+				throw EntryException::error(ImportResult::ERROR_UNKNOWN_USER, 'The owner is not a user');
+			}
 			$board = new Board();
 			$board->setTitle($title);
 			$board->setOwner($ownerUid);
@@ -451,10 +453,13 @@ class BoardImporter implements IBoardImporter {
 		if ($write instanceof ImportResult) {
 			return $write;
 		}
-		[$entity, $cardRef, $unindexed] = $write;
+		[$entity, $cardRef, $unindexed, $restored] = $write;
 		$cardId = $entity->getId();
 		$stackIds[$entity->getStackId()] = true;
 		$this->fullTextSearch->handle($unindexed ? new CardCreatedEvent($entity) : new CardUpdatedEvent($entity));
+		if ($restored) {
+			$this->auditCard('Card %s of stack %s was restored from the trash', $entity, Operation::CardRestored);
+		}
 
 		$failure = null;
 		try {
@@ -523,7 +528,7 @@ class BoardImporter implements IBoardImporter {
 	/**
 	 * Writes the card, its labels and assignments, or answers without a write
 	 *
-	 * @return ImportResult|array{0: Card, 1: ImportRef, 2: bool} the result, or the written card, its reference and whether the search index doesn't know it
+	 * @return ImportResult|array{0: Card, 1: ImportRef, 2: bool, 3: bool} the result, or the written card, its reference, whether the search index doesn't know it and whether it was restored
 	 * @throws EntryException
 	 */
 	private function writeCard(string $app, BoardContext $context, ImportCard $card): ImportResult|array {
@@ -547,7 +552,7 @@ class BoardImporter implements IBoardImporter {
 				$cardRef->setSourceHash(null);
 				$this->updateRef($cardRef, $fingerprint);
 			}
-			return [$entity, $cardRef, true];
+			return [$entity, $cardRef, true, false];
 		}
 
 		if ($entity === null) {
@@ -571,7 +576,7 @@ class BoardImporter implements IBoardImporter {
 		$cardRef->setState(ImportRef::STATE_ACTIVE);
 		$cardRef->setSourceHash(null);
 		$this->updateRef($cardRef, $this->fingerprint($context, $card->ref, $entity, $written, false));
-		return [$entity, $cardRef, $removed];
+		return [$entity, $cardRef, $removed, $removed];
 	}
 
 	private function insertCard(BoardContext $context, ImportCard $card): Card {
@@ -698,11 +703,13 @@ class BoardImporter implements IBoardImporter {
 	 */
 	private function writeFiles(Board $board, int $cardId, array $fileIds, array $resolved): void {
 		$attached = $this->cardFiles([$cardId])[$cardId] ?? [];
+		$added = array_diff($fileIds, array_keys($attached));
+		$dropped = array_diff_key($attached, array_flip($fileIds));
+		if ($added !== [] || $dropped !== []) {
+			$this->permissionService->findUsers($board->getId(), true);
+		}
 		$failure = null;
-		foreach ($fileIds as $fileId) {
-			if (isset($attached[$fileId])) {
-				continue;
-			}
+		foreach ($added as $fileId) {
 			try {
 				[$node, $sharer] = $resolved[$fileId] ?? $this->resolveFiles($board, [$fileId])[$fileId];
 				$this->attachFile($board, $cardId, $fileId, $node, $sharer);
@@ -710,7 +717,7 @@ class BoardImporter implements IBoardImporter {
 				$failure ??= $e;
 			}
 		}
-		foreach (array_diff_key($attached, array_flip($fileIds)) as $fileId => $shareId) {
+		foreach ($dropped as $fileId => $shareId) {
 			try {
 				$this->shareManager->deleteShare($this->shareProvider->getShareById((string)$shareId));
 			} catch (\Exception $e) {
@@ -937,11 +944,21 @@ class BoardImporter implements IBoardImporter {
 				[$result, $removed] = $this->atomic(fn () => $this->removeCard($app, $context, $ref), $this->db);
 				if ($removed !== null) {
 					$this->fullTextSearch->handle(new CardDeletedEvent($removed));
+					$this->auditCard('Card %s of stack %s was moved to the trash', $removed, Operation::CardDeleted);
 				}
 				return $result;
 			});
 		}
 		return $results;
+	}
+
+	private function auditCard(string $message, Card $card, Operation $operation): void {
+		$this->eventDispatcher->dispatchTyped(new CriticalActionPerformedEvent(
+			$message,
+			['cardId' => $card->getId(), 'stackId' => $card->getStackId()],
+			false,
+			$operation->value,
+		));
 	}
 
 	/**
