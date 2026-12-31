@@ -814,6 +814,7 @@ class BoardImporter implements IBoardImporter {
 
 		$results = [];
 		$wanted = [];
+		$changed = false;
 		foreach ($acl as $access) {
 			try {
 				if (!$access instanceof ImportAccess) {
@@ -826,6 +827,7 @@ class BoardImporter implements IBoardImporter {
 				[$result, $change] = $this->atomic(fn () => $this->writeAccess($app, $board, $access, $managed[$access->ref()] ?? null), $this->db);
 				if ($change !== null) {
 					$this->accessChanged($change[0], $change[1]);
+					$changed = true;
 				}
 				$results[] = $result;
 			} catch (EntryException $e) {
@@ -838,12 +840,15 @@ class BoardImporter implements IBoardImporter {
 				$change = $this->atomic(fn () => $this->removeAccess($aclRef), $this->db);
 				if ($change !== null) {
 					$this->accessChanged($change[0], $change[1]);
+					$changed = true;
 				}
 			}
 		}
 
-		$this->boardMapper->flushCache($boardId);
-		$this->changeHelper->boardChanged($boardId);
+		if ($changed) {
+			$this->boardMapper->flushCache($boardId);
+			$this->changeHelper->boardChanged($boardId);
+		}
 		return $results;
 	}
 

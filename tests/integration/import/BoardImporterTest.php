@@ -599,6 +599,24 @@ class BoardImporterTest extends \Test\TestCase {
 		$this->assertNull($acl(Acl::PERMISSION_TYPE_GROUP, self::GROUP));
 	}
 
+	public function testRepeatedSetAccessWritesNothing(): void {
+		$board = $this->ensureBoard();
+		$acl = [new ImportAccess(ImportAccess::TYPE_USER, self::CAROL, true, false, false)];
+		$this->importer->setAccess(self::APP, $board['board_id'], $acl);
+		$qb = $this->db->getQueryBuilder();
+		$qb->update('deck_boards')
+			->set('last_modified', $qb->createNamedParameter(1000, IQueryBuilder::PARAM_INT))
+			->where($qb->expr()->eq('id', $qb->createNamedParameter($board['board_id'], IQueryBuilder::PARAM_INT)))
+			->executeStatement();
+		Server::get(BoardMapper::class)->flushCache();
+
+		$results = $this->importer->setAccess(self::APP, $board['board_id'], $acl);
+
+		$this->assertSame(ImportResult::STATUS_OK, $results[0]->status);
+		Server::get(BoardMapper::class)->flushCache();
+		$this->assertSame(1000, Server::get(BoardMapper::class)->find($board['board_id'])->getLastModified(), 'a repeat writes nothing');
+	}
+
 	/**
 	 * A whole plan is imported and shared, then the cron jobs that announce
 	 * due cards and description changes run: nobody hears about any of it.
