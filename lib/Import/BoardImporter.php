@@ -108,7 +108,7 @@ class BoardImporter implements IBoardImporter {
 			$this->checkColor('color', $color);
 			$this->checkLabels($labels);
 			$this->checkStacks($stacks);
-			if (!$this->userManager->userExists($ownerUid)) {
+			if (!$this->isUser($ownerUid)) {
 				throw EntryException::error(ImportResult::ERROR_UNKNOWN_USER, 'The owner is not a user');
 			}
 		} catch (EntryException $e) {
@@ -219,7 +219,12 @@ class BoardImporter implements IBoardImporter {
 	 * @return array{0: array<string, int>, 1: list<string>, 2: bool} the label IDs by ref, the refs whose Deck version was kept and whether a label was written
 	 */
 	private function ensureLabels(string $app, int $boardId, array $labels): array {
-		$refs = $this->refMapper->findByRefs($app, ImportRef::KIND_LABEL, $boardId, array_map(fn (ImportLabel $label) => $label->ref, $labels));
+		$refs = [];
+		$referenced = [];
+		foreach ($this->refMapper->findAllOfKind($app, ImportRef::KIND_LABEL, $boardId) as $labelRef) {
+			$refs[$labelRef->getRef()] = $labelRef;
+			$referenced[$labelRef->getObjectId()] = true;
+		}
 		$existing = [];
 		foreach ($this->labelMapper->findAll($boardId) as $label) {
 			$existing[$label->getId()] = $label;
@@ -233,7 +238,7 @@ class BoardImporter implements IBoardImporter {
 			if ($labelRef === null) {
 				$adopted = null;
 				foreach ($existing as $label) {
-					if ($label->getTitle() === $wanted->title) {
+					if ($label->getTitle() === $wanted->title && !isset($referenced[$label->getId()])) {
 						$adopted = $label;
 						break;
 					}
@@ -404,18 +409,21 @@ class BoardImporter implements IBoardImporter {
 			throw EntryException::error(ImportResult::ERROR_UNKNOWN_STACK, 'The stack is not on the board');
 		}
 		$this->checkTitle('title', $card->title, Card::TITLE_MAX_LENGTH);
+		if (!mb_check_encoding($card->description, 'UTF-8')) {
+			throw EntryException::error(ImportResult::ERROR_INVALID, 'The description must be UTF-8');
+		}
 		if ($card->mode !== ImportCard::MODE_CREATE && $card->mode !== ImportCard::MODE_NEW_VERSION) {
 			throw EntryException::error(ImportResult::ERROR_INVALID, 'The mode is invalid');
 		}
 		if (preg_match('/^[0-9a-f]{64}$/', $card->sha256) !== 1) {
 			throw EntryException::error(ImportResult::ERROR_INVALID, 'The sha256 is not a lowercase hex SHA-256');
 		}
-		if ($card->createdBy !== '' && !$this->userManager->userExists($card->createdBy)) {
+		if ($card->createdBy !== '' && !$this->isUser($card->createdBy)) {
 			throw EntryException::error(ImportResult::ERROR_UNKNOWN_USER, 'The creator is not a user');
 		}
 		$this->checkList('assignees', $card->assignees, 'is_string');
 		foreach ($card->assignees as $uid) {
-			if (!$this->userManager->userExists($uid)) {
+			if (!$this->isUser($uid)) {
 				throw EntryException::error(ImportResult::ERROR_UNKNOWN_USER, 'An assignee is not a user');
 			}
 		}
@@ -846,7 +854,7 @@ class BoardImporter implements IBoardImporter {
 	private function writeAccess(string $app, Board $board, ImportAccess $access, ?ImportRef $aclRef): array {
 		if ($access->type === ImportAccess::TYPE_USER) {
 			$type = Acl::PERMISSION_TYPE_USER;
-			if (!$this->userManager->userExists($access->id)) {
+			if (!$this->isUser($access->id)) {
 				throw EntryException::error(ImportResult::ERROR_UNKNOWN_USER, 'The user does not exist');
 			}
 			if ($access->id === $board->getOwner()) {
@@ -1088,8 +1096,8 @@ class BoardImporter implements IBoardImporter {
 	 * @throws EntryException
 	 */
 	private function checkRef(string $field, string $ref): void {
-		if ($ref === '' || strlen($ref) > self::MAX_REF_BYTES) {
-			throw EntryException::error(ImportResult::ERROR_INVALID, 'The ' . $field . ' must have 1 to ' . self::MAX_REF_BYTES . ' bytes');
+		if ($ref === '' || strlen($ref) > self::MAX_REF_BYTES || !mb_check_encoding($ref, 'UTF-8')) {
+			throw EntryException::error(ImportResult::ERROR_INVALID, 'The ' . $field . ' must have 1 to ' . self::MAX_REF_BYTES . ' bytes of UTF-8');
 		}
 	}
 
@@ -1098,8 +1106,8 @@ class BoardImporter implements IBoardImporter {
 	 */
 	private function checkTitle(string $field, string $title, int $max): void {
 		$length = mb_strlen($title, 'UTF-8');
-		if ($length === 0 || $length > $max) {
-			throw EntryException::error(ImportResult::ERROR_INVALID, 'The ' . $field . ' must have 1 to ' . $max . ' characters');
+		if ($length === 0 || $length > $max || !mb_check_encoding($title, 'UTF-8')) {
+			throw EntryException::error(ImportResult::ERROR_INVALID, 'The ' . $field . ' must have 1 to ' . $max . ' UTF-8 characters');
 		}
 	}
 
@@ -1118,13 +1126,13 @@ class BoardImporter implements IBoardImporter {
 	 * @throws EntryException
 	 */
 	private function checkList(string $field, array $values, callable $valid): void {
-		if (!array_is_list($values) || count($values) !== count(array_unique($values, SORT_REGULAR))) {
-			throw EntryException::error(ImportResult::ERROR_INVALID, 'The ' . $field . ' must be a list of distinct values');
-		}
 		foreach ($values as $value) {
 			if (!$valid($value)) {
 				throw EntryException::error(ImportResult::ERROR_INVALID, 'The ' . $field . ' hold an invalid value');
 			}
+		}
+		if (!array_is_list($values) || count($values) !== count(array_unique($values, SORT_STRING))) {
+			throw EntryException::error(ImportResult::ERROR_INVALID, 'The ' . $field . ' must be a list of distinct values');
 		}
 	}
 
@@ -1165,6 +1173,13 @@ class BoardImporter implements IBoardImporter {
 			}
 			$refs[$stack->ref] = true;
 		}
+	}
+
+	/**
+	 * Whether $uid is the ID of a user, spelled as the user backend holds it
+	 */
+	private function isUser(string $uid): bool {
+		return $this->userManager->get($uid)?->getUID() === $uid;
 	}
 
 	private function isPast(?\DateTimeImmutable $time): bool {
