@@ -173,7 +173,7 @@ export default {
 
 		updateCardDue(val) {
 			this.updateCardDueInStore({
-				...this.copiedCard,
+				...this.card,
 				duedate: val ? (new Date(val)).toISOString() : null,
 			})
 		},
@@ -184,7 +184,7 @@ export default {
 
 		updateCardStartDate(val) {
 			this.updateCardStartDateInStore({
-				...this.copiedCard,
+				...this.card,
 				startdate: val ? (new Date(val)).toISOString() : null,
 			})
 		},
