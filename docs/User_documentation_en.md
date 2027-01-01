@@ -203,3 +203,13 @@ Individual boards can be transferred by adding the id of the board to the comman
 ```bash
 php occ deck:transfer-ownership previousOwner newOwner 123
 ```
+
+## Default board
+
+Deck creates an example board the first time a user opens the app. Administrators can turn this off, so that new users start with an empty Deck:
+
+```
+php occ config:app:set deck createDefaultBoard --value=no
+```
+
+Set the value back to `yes` to restore the default behaviour. The setting only applies to users who have not opened Deck yet.
