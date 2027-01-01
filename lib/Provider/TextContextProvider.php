@@ -66,9 +66,8 @@ class TextContextProvider implements IContext {
 
 	#[\Override]
 	public function prepareSession(): SessionInfo {
-		$readonly = !$this->permissionService->checkPermission($this->cardMapper, $this->cardId, Acl::PERMISSION_EDIT, $this->userId);
 		return new SessionInfo(
-			readOnly: $readonly,
+			readOnly: $this->isReadOnly(),
 			lock: null,
 			canAttachFiles: false,
 		);
@@ -76,7 +75,21 @@ class TextContextProvider implements IContext {
 
 	#[\Override]
 	public function isReadOnly(): bool {
-		return !$this->permissionService->checkPermission($this->cardMapper, $this->cardId, Acl::PERMISSION_EDIT, $this->userId);
+		// A denied read is not "read-only": revoked share or deleted card
+		// must keep failing. This runs under Text's controllers, so deny
+		// through the public OCP contract rather than Deck exceptions.
+		try {
+			if (!$this->permissionService->checkPermission($this->cardMapper, $this->cardId, Acl::PERMISSION_READ, $this->userId)) {
+				throw new NotPermittedException('No read permission for card');
+			}
+		} catch (NoPermissionException|DoesNotExistException $e) {
+			throw new NotPermittedException($e->getMessage(), 0, $e);
+		}
+		try {
+			return !$this->permissionService->checkPermission($this->cardMapper, $this->cardId, Acl::PERMISSION_EDIT, $this->userId);
+		} catch (NoPermissionException) {
+			return true;
+		}
 	}
 
 	#[\Override]
