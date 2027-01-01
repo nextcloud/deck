@@ -30,6 +30,8 @@ use OCA\Deck\Db\Board;
 use OCA\Deck\Db\BoardMapper;
 use OCA\Deck\Db\Card;
 use OCA\Deck\Db\CardMapper;
+use OCA\Deck\Db\CardWatcher;
+use OCA\Deck\Db\CardWatcherMapper;
 use OCA\Deck\Db\User;
 use OCA\Deck\Service\ConfigService;
 use OCA\Deck\Service\PermissionService;
@@ -71,6 +73,8 @@ class NotificationHelperTest extends \Test\TestCase {
 	protected $notificationManager;
 	/** @var IGroupManager|MockObject */
 	protected $groupManager;
+	/** @var CardWatcherMapper|MockObject */
+	protected $cardWatcherMapper;
 	/** @var string */
 	protected $currentUser;
 	/** @var NotificationHelper */
@@ -85,6 +89,7 @@ class NotificationHelperTest extends \Test\TestCase {
 		$this->config = $this->createMock(IConfig::class);
 		$this->notificationManager = $this->createMock(IManager::class);
 		$this->groupManager = $this->createMock(IGroupManager::class);
+		$this->cardWatcherMapper = $this->createMock(CardWatcherMapper::class);
 		$this->currentUser = 'admin';
 		$this->notificationHelper = new NotificationHelper(
 			$this->cardMapper,
@@ -94,6 +99,7 @@ class NotificationHelperTest extends \Test\TestCase {
 			$this->config,
 			$this->notificationManager,
 			$this->groupManager,
+			$this->cardWatcherMapper,
 			$this->currentUser
 		);
 	}
@@ -402,6 +408,101 @@ class NotificationHelperTest extends \Test\TestCase {
 			->with($notification);
 
 		$this->notificationHelper->sendCardAssigned($card, 'userA');
+	}
+
+	private function createWatcher(string $userId): CardWatcher {
+		$watcher = new CardWatcher();
+		$watcher->setCardId(1337);
+		$watcher->setUserId($userId);
+		return $watcher;
+	}
+
+	public function testSendCardWatchersUpdated(): void {
+		$board = new Board();
+		$board->setId(123);
+		$board->setTitle('MyBoardTitle');
+		$this->boardMapper->method('find')->with(123)->willReturn($board);
+
+		$card = new Card();
+		$card->setId(1337);
+		$card->setTitle('MyCardTitle');
+		$this->cardMapper->method('find')->with(1337)->willReturn($card);
+		$this->cardMapper->method('findBoardId')->with(1337)->willReturn(123);
+
+		$this->cardWatcherMapper->expects($this->once())
+			->method('findByCard')
+			->with(1337)
+			->willReturn([
+				$this->createWatcher('author'),
+				$this->createWatcher('userB'),
+				$this->createWatcher('outsider'),
+			]);
+		$this->permissionService->method('findUsers')->with(123)->willReturn([
+			'author' => $this->createMock(User::class),
+			'userB' => $this->createMock(User::class),
+		]);
+		$this->mockWatchedCardPreferences(['userB' => '1']);
+
+		$users = [];
+		$subjects = [];
+		$notification = $this->createMock(INotification::class);
+		$notification->method('setApp')->willReturnSelf();
+		$notification->method('setDateTime')->willReturnSelf();
+		$notification->method('setObject')->with('card', '1337')->willReturnSelf();
+		$notification->method('setUser')->willReturnCallback(function ($user) use (&$users, $notification) {
+			$users[] = $user;
+			return $notification;
+		});
+		$notification->method('setSubject')->willReturnCallback(function ($subject, $params) use (&$subjects, $notification) {
+			$subjects[] = [$subject, $params];
+			return $notification;
+		});
+		$this->notificationManager->method('createNotification')->willReturn($notification);
+		$this->notificationManager->expects($this->once())->method('markProcessed')->with($notification);
+		$this->notificationManager->expects($this->once())->method('notify')->with($notification);
+
+		$this->notificationHelper->sendCardWatchersUpdated(1337, 'card_update_stackId', 'author');
+
+		$this->assertSame(['userB', 'userB'], $users);
+		$this->assertSame([
+			['card-watched-updated', []],
+			['card-watched-updated', ['MyCardTitle', 'MyBoardTitle', 'author', 'card_update_stackId']],
+		], $subjects);
+	}
+
+	private function mockWatchedCardPreferences(array $userValues): void {
+		$this->config->method('getAppValue')
+			->with('activity', 'notify_notification_deck_card_watched', '1')
+			->willReturn('1');
+		$this->config->method('getUserValue')
+			->willReturnCallback(fn ($userId, $app, $key, $default) => $userValues[$userId] ?? $default);
+	}
+
+	public function testSendCardWatchersUpdatedRespectsOptOut(): void {
+		$board = new Board();
+		$board->setId(123);
+		$board->setTitle('MyBoardTitle');
+		$this->boardMapper->method('find')->willReturn($board);
+		$card = new Card();
+		$card->setId(1337);
+		$card->setTitle('MyCardTitle');
+		$this->cardMapper->method('find')->willReturn($card);
+		$this->cardMapper->method('findBoardId')->willReturn(123);
+		$this->cardWatcherMapper->method('findByCard')->willReturn([$this->createWatcher('userB')]);
+		$this->permissionService->method('findUsers')->willReturn(['userB' => $this->createMock(User::class)]);
+		$this->mockWatchedCardPreferences(['userB' => '0']);
+
+		$this->notificationManager->expects($this->never())->method('notify');
+
+		$this->notificationHelper->sendCardWatchersUpdated(1337, 'card_update_title', 'author');
+	}
+
+	public function testSendCardWatchersUpdatedWithoutWatchers(): void {
+		$this->cardWatcherMapper->method('findByCard')->willReturn([]);
+		$this->cardMapper->expects($this->never())->method('find');
+		$this->notificationManager->expects($this->never())->method('notify');
+
+		$this->notificationHelper->sendCardWatchersUpdated(1337, 'card_update_title', 'author');
 	}
 
 	public function testSendBoardSharedUser() {

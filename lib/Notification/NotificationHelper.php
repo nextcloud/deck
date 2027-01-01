@@ -11,6 +11,7 @@ namespace OCA\Deck\Notification;
 
 use DateTime;
 use Exception;
+use OCA\Deck\Activity\SettingCardWatched;
 use OCA\Deck\AppInfo\Application;
 use OCA\Deck\Db\Acl;
 use OCA\Deck\Db\AssignmentMapper;
@@ -18,6 +19,7 @@ use OCA\Deck\Db\Board;
 use OCA\Deck\Db\BoardMapper;
 use OCA\Deck\Db\Card;
 use OCA\Deck\Db\CardMapper;
+use OCA\Deck\Db\CardWatcherMapper;
 use OCA\Deck\Db\User;
 use OCA\Deck\Service\ConfigService;
 use OCA\Deck\Service\PermissionService;
@@ -42,6 +44,7 @@ class NotificationHelper {
 		protected readonly IConfig $config,
 		protected readonly IManager $notificationManager,
 		protected readonly IGroupManager $groupManager,
+		protected readonly CardWatcherMapper $cardWatcherMapper,
 		protected readonly ?string $userId,
 	) {
 	}
@@ -208,6 +211,63 @@ class NotificationHelper {
 				->setMessage('{message}', ['message' => $comment->getMessage()]);
 			$this->notificationManager->notify($notification);
 		}
+	}
+
+	/**
+	 * Notify all watchers of a card about a change, keeping only the latest unread notification per watcher
+	 */
+	public function sendCardWatchersUpdated(int $cardId, string $change, ?string $author): void {
+		$watchers = $this->cardWatcherMapper->findByCard($cardId);
+		if (empty($watchers)) {
+			return;
+		}
+
+		try {
+			$card = $this->cardMapper->find($cardId);
+			$boardId = $this->cardMapper->findBoardId($cardId);
+			$board = $this->getBoard($boardId);
+		} catch (Exception $e) {
+			return;
+		}
+
+		$boardUsers = $this->permissionService->findUsers($boardId);
+		foreach ($watchers as $watcher) {
+			$watcherId = $watcher->getUserId();
+			if ($watcherId === $author || !array_key_exists($watcherId, $boardUsers) || !$this->wantsWatchedCardNotifications($watcherId)) {
+				continue;
+			}
+
+			$processed = $this->notificationManager->createNotification();
+			$processed
+				->setApp('deck')
+				->setUser($watcherId)
+				->setObject('card', (string)$cardId)
+				->setSubject('card-watched-updated', []);
+			$this->notificationManager->markProcessed($processed);
+
+			$notification = $this->notificationManager->createNotification();
+			$notification
+				->setApp('deck')
+				->setUser($watcherId)
+				->setDateTime(new DateTime())
+				->setObject('card', (string)$cardId)
+				->setSubject('card-watched-updated', [
+					$card->getTitle(),
+					$board->getTitle(),
+					$author ?? '',
+					$change,
+				]);
+			$this->notificationManager->notify($notification);
+		}
+	}
+
+	/**
+	 * Uses the activity app's notification preference so users can opt out in their personal notification settings
+	 */
+	private function wantsWatchedCardNotifications(string $userId): bool {
+		$key = 'notify_notification_' . SettingCardWatched::IDENTIFIER;
+		$default = $this->config->getAppValue('activity', $key, '1');
+		return $this->config->getUserValue($userId, 'activity', $key, $default) === '1';
 	}
 
 	/**

@@ -21,6 +21,7 @@ use OCA\Deck\Db\Label;
 use OCA\Deck\Db\Stack;
 use OCA\Deck\Db\StackMapper;
 use OCA\Deck\NoPermissionException;
+use OCA\Deck\Notification\NotificationHelper;
 use OCA\Deck\Service\PermissionService;
 use OCP\Activity\IEvent;
 use OCP\Activity\IManager;
@@ -93,6 +94,28 @@ class ActivityManager {
 
 	public const SUBJECT_CARD_COMMENT_CREATE = 'card_comment_create';
 
+	private const WATCHER_SUBJECTS = [
+		self::SUBJECT_CARD_DELETE,
+		self::SUBJECT_CARD_RESTORE,
+		self::SUBJECT_CARD_UPDATE_TITLE,
+		self::SUBJECT_CARD_UPDATE_DESCRIPTION,
+		self::SUBJECT_CARD_UPDATE_DUEDATE,
+		self::SUBJECT_CARD_UPDATE_ARCHIVE,
+		self::SUBJECT_CARD_UPDATE_UNARCHIVE,
+		self::SUBJECT_CARD_UPDATE_DONE,
+		self::SUBJECT_CARD_UPDATE_UNDONE,
+		self::SUBJECT_CARD_UPDATE_STACKID,
+		self::SUBJECT_CARD_USER_ASSIGN,
+		self::SUBJECT_CARD_USER_UNASSIGN,
+		self::SUBJECT_LABEL_ASSIGN,
+		self::SUBJECT_LABEL_UNASSING,
+		self::SUBJECT_ATTACHMENT_CREATE,
+		self::SUBJECT_ATTACHMENT_UPDATE,
+		self::SUBJECT_ATTACHMENT_DELETE,
+		self::SUBJECT_ATTACHMENT_RESTORE,
+		self::SUBJECT_CARD_COMMENT_CREATE,
+	];
+
 	public function __construct(
 		IManager $manager,
 		PermissionService $permissionsService,
@@ -101,6 +124,7 @@ class ActivityManager {
 		StackMapper $stackMapper,
 		AclMapper $aclMapper,
 		IFactory $l10nFactory,
+		private NotificationHelper $notificationHelper,
 		?string $userId,
 	) {
 		$this->manager = $manager;
@@ -243,6 +267,7 @@ class ActivityManager {
 			$event = $this->createEvent($objectType, $entity, $subject, $additionalParams, $author);
 			if ($event !== null) {
 				$this->sendToUsers($event);
+				$this->notifyWatchers($entity, $subject, $author);
 			}
 		} catch (\Exception $e) {
 			// Ignore exception for undefined activities on update events
@@ -260,6 +285,7 @@ class ActivityManager {
 		$previousEntity = $changeSet->getBefore();
 		$entity = $changeSet->getAfter();
 		$events = [];
+		$watcherSubject = null;
 		if ($previousEntity !== null) {
 			foreach ($entity->getUpdatedFields() as $field => $value) {
 				$getter = 'get' . ucfirst($field);
@@ -275,6 +301,7 @@ class ActivityManager {
 						$event = $this->createEvent($objectType, $entity, $subjectComplete, $changes, $this->userId);
 						if ($event !== null) {
 							$events[] = $event;
+							$watcherSubject ??= $subjectComplete;
 						}
 					} catch (\Exception $e) {
 						// Ignore exception for undefined activities on update events
@@ -290,6 +317,21 @@ class ActivityManager {
 		}
 		foreach ($events as $event) {
 			$this->sendToUsers($event);
+		}
+		if ($watcherSubject !== null) {
+			$this->notifyWatchers($entity, $watcherSubject, $this->userId);
+		}
+	}
+
+	private function notifyWatchers($entity, string $subject, ?string $author): void {
+		if (!in_array($subject, self::WATCHER_SUBJECTS, true)) {
+			return;
+		}
+		$cardId = $entity instanceof Attachment ? $entity->getCardId() : $entity->getId();
+		try {
+			$this->notificationHelper->sendCardWatchersUpdated((int)$cardId, $subject, $author);
+		} catch (\Exception $e) {
+			Server::get(LoggerInterface::class)->error('Could not notify card watchers', ['exception' => $e]);
 		}
 	}
 

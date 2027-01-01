@@ -619,6 +619,7 @@ class CardMapper extends QBMapper implements IPermissionMapper {
 	public function delete(Entity $entity): Entity {
 		$this->labelMapper->deleteLabelAssignmentsForCard($entity->getId());
 		$this->removeDependenciesForCard($entity->getId());
+		$this->removeWatchersForCard($entity->getId());
 		$this->cache->remove('findBoardId:' . $entity->getId());
 		return parent::delete($entity);
 	}
@@ -704,6 +705,13 @@ class CardMapper extends QBMapper implements IPermissionMapper {
 		$qb->delete('deck_dependent_cards')
 			->where($qb->expr()->eq('card_id', $qb->createNamedParameter($cardId, IQueryBuilder::PARAM_INT)))
 			->orWhere($qb->expr()->eq('dependent_card_id', $qb->createNamedParameter($cardId, IQueryBuilder::PARAM_INT)));
+		$qb->executeStatement();
+	}
+
+	private function removeWatchersForCard(int $cardId): void {
+		$qb = $this->db->getQueryBuilder();
+		$qb->delete('deck_card_watchers')
+			->where($qb->expr()->eq('card_id', $qb->createNamedParameter($cardId, IQueryBuilder::PARAM_INT)));
 		$qb->executeStatement();
 	}
 

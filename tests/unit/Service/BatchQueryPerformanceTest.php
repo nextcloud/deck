@@ -383,6 +383,7 @@ class BatchQueryPerformanceTest extends TestCase {
 			$this->createMock(AssignmentService::class),
 			$this->referenceManager,
 			$this->createMock(IDBConnection::class),
+			$this->createMock(CardWatcherService::class),
 			'user1',
 		);
 	}

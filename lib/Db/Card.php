@@ -46,6 +46,9 @@ use Sabre\VObject\Component\VCalendar;
  * @method void setAssignedUsers(Assignment[] $users)
  * @method null|User[] getAssignedUsers()
  *
+ * @method void setWatchers(User[] $watchers)
+ * @method null|User[] getWatchers()
+ *
  * @method void setAttachments(Attachment[] $attachments)
  * @method null|Attachment[] getAttachments()
  *
@@ -81,6 +84,7 @@ class Card extends RelationalEntity {
 	protected $createdAt;
 	protected $labels;
 	protected $assignedUsers;
+	protected ?array $watchers = null;
 	protected array $attachments = [];
 	protected int $attachmentCount = 0;
 	protected $owner;
@@ -120,6 +124,7 @@ class Card extends RelationalEntity {
 		$this->addRelation('dependentCards');
 		$this->addRelation('labels');
 		$this->addRelation('assignedUsers');
+		$this->addRelation('watchers');
 		$this->addRelation('attachments');
 		$this->addRelation('attachmentCount');
 		$this->addRelation('participants');

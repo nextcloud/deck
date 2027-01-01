@@ -34,6 +34,7 @@ use OCA\Deck\Db\CardMapper;
 use OCA\Deck\Db\Label;
 use OCA\Deck\Db\Stack;
 use OCA\Deck\Db\StackMapper;
+use OCA\Deck\Notification\NotificationHelper;
 use OCA\Deck\Service\PermissionService;
 use OCP\Activity\IEvent;
 use OCP\Activity\IManager;
@@ -83,6 +84,7 @@ class ActivityManagerTest extends TestCase {
 			$this->stackMapper,
 			$this->aclMapper,
 			$this->l10nFactory,
+			$this->createMock(NotificationHelper::class),
 			$this->userId
 		);
 	}
