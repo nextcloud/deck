@@ -2,24 +2,24 @@
 
 declare(strict_types=1);
 
+/**
+ * SPDX-FileCopyrightText: 2024 Nextcloud GmbH and Nextcloud contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
 namespace OCA\Deck\Teams;
 
 use OCA\Deck\AppInfo\Application;
 use OCA\Deck\Db\Board;
 use OCA\Deck\Db\BoardMapper;
 use OCP\IURLGenerator;
+use OCP\Teams\ITeamResourceProvider;
 use OCP\Teams\TeamResource;
 
-/**
- * SPDX-FileCopyrightText: 2024 Nextcloud GmbH and Nextcloud contributors
- * SPDX-License-Identifier: AGPL-3.0-or-later
- */
-
-class DeckTeamResourceProvider implements \OCP\Teams\ITeamResourceProvider {
-
+class DeckTeamResourceProvider implements ITeamResourceProvider {
 	public function __construct(
-		private BoardMapper $boardMapper,
-		private IURLGenerator $urlGenerator,
+		protected BoardMapper $boardMapper,
+		protected IURLGenerator $urlGenerator,
 	) {
 	}
 
