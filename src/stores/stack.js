@@ -69,7 +69,7 @@ export const useStackStore = defineStore('stack', {
 			}
 			cardStore.setCards(cards)
 		},
-		async loadArchivedStacks(boardId) {
+		async loadArchivedStacks(boardId, cardId) {
 			const cardStore = useCardStore()
 			const archivedStacks = await apiClient.loadArchivedStacks(boardId)
 			const cards = []
@@ -82,6 +82,10 @@ export const useStackStore = defineStore('stack', {
 				if (!this.stackById(stack.id)) {
 					this.addStack(stack)
 				}
+			}
+			// The card looked for is not archived either (moved or deleted): keep the loaded cards
+			if (!cards.some((card) => card.id === cardId)) {
+				return
 			}
 			cardStore.setCards(cards)
 		},
