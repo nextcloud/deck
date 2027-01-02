@@ -54,6 +54,44 @@ describe('Card', function() {
 		cy.login(user)
 	})
 
+	function checkTouchDrag(selector, title, dx, dy) {
+		cy.visit(`/apps/deck/#/board/${boardId}`)
+		cy.contains(selector, title).should('be.visible').as('handle')
+		cy.clock(Date.now(), ['setTimeout', 'clearTimeout'])
+
+		function touch(type, offsetX = 0, offsetY = 0) {
+			cy.get('@handle').then(([target]) => {
+				const { x, y } = target.getBoundingClientRect()
+				const point = { target, clientX: x + 20 + offsetX, clientY: y + 20 + offsetY }
+				cy.wrap(target).trigger(type, { touches: [point] })
+			})
+		}
+
+		cy.get('@handle').trigger('pointerdown', { pointerType: 'touch' })
+		touch('touchstart')
+		cy.tick(300)
+		touch('touchmove', dx, dy)
+		cy.tick(300)
+		cy.get('.smooth-dnd-ghost').should('not.exist')
+		cy.document().trigger('touchend', { touches: [] })
+
+		cy.get('@handle').trigger('pointerdown', { pointerType: 'touch' })
+		touch('touchstart')
+		cy.tick(499)
+		cy.get('.smooth-dnd-ghost').should('not.exist')
+		cy.tick(1)
+		cy.get('.smooth-dnd-ghost').should('exist')
+		cy.document().trigger('touchend', { touches: [] })
+	}
+
+	it('Allows a swipe before a long press starts dragging a card', function() {
+		checkTouchDrag('.board .card', 'Hello world', 0, 20)
+	})
+
+	it('Allows a horizontal swipe on a list title before a long press starts dragging the list', function() {
+		checkTouchDrag('.board .stack__title', 'TestList', 20, 0)
+	})
+
 	it('Can add a card', function() {
 		cy.visit(`/apps/deck/#/board/${boardId}`)
 		const newCardTitle = 'Write some cypress tests'
