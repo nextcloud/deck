@@ -48,9 +48,11 @@
 							<span>{{ attachmentBasename(attachment) }}</span>
 							<span class="extension">.{{ attachmentExtension(attachment) }}</span>
 						</div>
-						<div v-if="attachment.deletedAt === 0">
+						<div v-if="attachment.deletedAt === 0" class="attachment-meta">
 							<span class="filesize">{{ formattedFileSize(attachment.extendedData.filesize) }}</span>
+							<span class="attachment-meta__separator">·</span>
 							<span class="filedate">{{ relativeDate(attachment.createdAt * 1000) }}</span>
+							<span class="attachment-meta__separator">·</span>
 							<span class="filedate">{{ attachment.extendedData.attachmentCreator.displayName }}</span>
 						</div>
 						<div v-else>
@@ -390,9 +392,13 @@ export default {
 				}
 			}
 			.attachment--info,
+			.attachment-meta__separator,
 			.filesize, .filedate {
 				font-size: 90%;
 				color: var(--color-text-maxcontrast);
+			}
+			.attachment-meta__separator {
+				margin-inline: var(--default-grid-baseline);
 			}
 			.app-popover-menu-utils {
 				position: relative;
