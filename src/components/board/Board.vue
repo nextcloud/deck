@@ -371,6 +371,11 @@ export default {
 		flex-direction: column;
 	}
 
+	.controls:has(+ .board) {
+		// A long list must leave room for every row of the wrapped toolbar.
+		flex-shrink: 0;
+	}
+
 	.board {
 		position: relative;
 		overflow-x: auto;

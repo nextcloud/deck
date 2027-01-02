@@ -48,6 +48,17 @@ describe('Board filter', function() {
 			cy.get('.board .card').should('have.length', 3)
 		})
 
+		it('Keeps the wrapped controls above a scrolling list on narrow screens', function() {
+			cy.viewport(375, 300)
+			cy.get('.board .dnd-container').should(($list) => {
+				const list = $list[0]
+				const search = list.ownerDocument.querySelector('#deck-search-input')
+				const board = list.closest('.board')
+				expect(list.scrollHeight).to.be.greaterThan(list.clientHeight)
+				expect(search.getBoundingClientRect().bottom).to.be.at.most(board.getBoundingClientRect().top)
+			})
+		})
+
 		it('Filters cards as you type', function() {
 			cy.get('#deck-search-input').type('Alpha')
 
