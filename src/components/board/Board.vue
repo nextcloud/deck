@@ -67,7 +67,9 @@
 					lockAxis="x"
 					orientation="horizontal"
 					:dragHandleSelector="dragHandleSelector"
+					:dragBeginDelay="touchingStack ? 500 : undefined"
 					data-click-closes-sidebar="true"
+					@pointerdown.capture="touchingStack = $event.pointerType === 'touch'"
 					@dragStart="draggingStack = true"
 					@dragEnd="draggingStack = false"
 					@drop="onDropStack">
@@ -147,6 +149,7 @@ export default {
 
 	data() {
 		return {
+			touchingStack: false,
 			draggingStack: false,
 			loading: true,
 			newStackTitle: '',

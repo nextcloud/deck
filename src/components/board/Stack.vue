@@ -120,8 +120,10 @@
 			data-click-closes-sidebar="true"
 			nonDragAreaSelector=".dragDisabled"
 			:dragHandleSelector="dragHandleSelector"
+			:dragBeginDelay="touchingCard ? 500 : undefined"
 			data-dragscroll-enabled
 			:shouldAcceptDrop="(sourceOptions) => canEdit && sourceOptions.groupName === 'stack'"
+			@pointerdown.capture="touchingCard = $event.pointerType === 'touch'"
 			@dragStart="draggingCard = true"
 			@dragEnd="draggingCard = false"
 			@drop="($event) => onDropCard(stack.id, $event)">
@@ -195,6 +197,7 @@ export default {
 	data() {
 		return {
 			editing: false,
+			touchingCard: false,
 			draggingCard: false,
 			copiedStack: '',
 			animate: false,
