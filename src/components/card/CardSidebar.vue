@@ -18,6 +18,10 @@
 		@opened="focusHeader"
 		@close="closeSidebar">
 		<template #subname>
+			<template v-if="showCardId">
+				<CardId :card="currentCard" />
+				<span> ⸱ </span>
+			</template>
 			<span>{{ subtitle }}</span>
 			<template v-if="cardOwner">
 				<span> ⸱ </span>
@@ -99,6 +103,7 @@ import HomeIcon from 'vue-material-design-icons/Home.vue'
 import HomeOutlineIcon from 'vue-material-design-icons/HomeOutline.vue'
 import ActivityIcon from 'vue-material-design-icons/LightningBolt.vue'
 import AttachmentIcon from 'vue-material-design-icons/Paperclip.vue'
+import CardId from '../cards/badges/CardId.vue'
 import CardMenuEntries from '../cards/NcActionsCardMenuEntries.vue'
 import CardSidebarTabActivity from './CardSidebarTabActivity.vue'
 import CardSidebarTabAttachments from './CardSidebarTabAttachments.vue'
@@ -185,6 +190,8 @@ const subtitleTooltip = computed(() => {
 		createdDate: createdDate.value,
 	})
 })
+
+const showCardId = computed(() => settingsStore.configByKey('cardIdBadge'))
 
 const cardDetailsInModal = computed({
 	get() {
