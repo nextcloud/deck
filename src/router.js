@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { generateUrl, getRootUrl } from '@nextcloud/router'
+import { getRootUrl } from '@nextcloud/router'
 import { createRouter, createWebHistory } from 'vue-router'
 import Board from './components/board/Board.vue'
 import BoardSidebar from './components/board/BoardSidebar.vue'
@@ -11,13 +11,11 @@ import Boards from './components/boards/Boards.vue'
 import CardSidebar from './components/card/CardSidebar.vue'
 import Overview from './components/overview/Overview.vue'
 import Sidebar from './components/Sidebar.vue'
+import { getRouterBase } from './helpers/routerBase.js'
 import { BOARD_FILTERS } from './stores/board.js'
 
 // We apply a dynamic base URL depending on the URL used in the browser
-const baseUrl = generateUrl('/apps/deck/')
-const webRootWithIndexPHP = getRootUrl() + '/index.php'
-const doesURLContainIndexPHP = window.location.pathname.startsWith(webRootWithIndexPHP)
-const currentBaseUrl = doesURLContainIndexPHP ? baseUrl : baseUrl.replace('/index.php/', '/')
+const currentBaseUrl = getRouterBase(getRootUrl(), window.location.pathname)
 
 const router = createRouter({
 	history: createWebHistory(currentBaseUrl),
